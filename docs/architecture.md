@@ -26,6 +26,37 @@ flowchart LR
 
 `CaptureProvider` returns a `CaptureResult` that provides a footage path, structured events and elapsed duration. `Renderer` accepts this capture and validated project. `BrowserEffects` defines installation, movement, highlighting and click feedback. Replace implementations through dependency injection or direct Python orchestration. The core has no sample application imports.
 
+## Reusable orchestration
+
+`vouchreel.cli.render_project(project, output, capture_provider=None, renderer=None)` is the public Python entry point for executing the capture -> render -> validate pipeline. It accepts a project as a YAML ``Path`` or an already-loaded ``Project`` object, and optional injected capture and renderer implementations that conform to the ``CaptureProvider`` and ``Renderer`` protocols. When no providers are supplied, the existing ``PlaywrightCapture`` and ``FFmpegRenderer`` implementations are used as defaults. The CLI ``render`` command is a thin adapter over ``render_project``.
+
+Example::
+
+    from pathlib import Path
+    from vouchreel.cli import render_project
+
+    evidence = render_project(
+        Path("examples/workflow.yaml"),
+        Path("output/my-run"),
+    )
+    # evidence contains path, duration_seconds, resolution, fps, decode,
+    # steps_passed, assertions_passed and visual diagnostics.
+
+Custom implementations::
+
+    class MyCapture:
+        def capture(self, project, directory) -> CaptureResult: ...
+
+    class MyRenderer:
+        def render(self, project, capture, directory) -> Path: ...
+
+    evidence = render_project(
+        Path("examples/workflow.yaml"),
+        Path("output/my-run"),
+        capture_provider=MyCapture(),
+        renderer=MyRenderer(),
+    )
+
 Coding agents and future MCP adapters can consume the exploration JSON and execution JSONL through stable field names. Workflows can be authored from text-only inspection and explicit selectors. The initial CLI is a thin adapter around the Python API.
 
 ## Capture instrumentation and privacy
