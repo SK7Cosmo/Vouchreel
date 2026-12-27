@@ -5,10 +5,51 @@ import subprocess
 import typer
 
 from .browser import PlaywrightCapture, explore as explore_page, launch
-from .config import load_project
+from .config import Project, load_project
+from .interfaces import CaptureProvider, Renderer
 from .render import FFmpegRenderer, ffmpeg_path, validate_output
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
+
+
+def render_project(
+    project: Project | Path,
+    output: Path,
+    capture_provider: CaptureProvider | None = None,
+    renderer: Renderer | None = None,
+) -> dict:
+    """Execute the capture -> render -> validate pipeline.
+
+    Accepts a project as a ``Path`` (YAML file) or an already-loaded
+    ``Project`` object. When no capture provider or renderer is supplied,
+    the existing ``PlaywrightCapture`` and ``FFmpegRenderer`` implementations
+    are used as defaults.
+
+    Returns the render evidence dictionary (validation result plus
+    step/assertion counts and visual diagnostics) that the CLI writes to
+    ``report.json``.
+    """
+    if isinstance(project, Path):
+        project = load_project(project)
+
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    # Each run owns a fresh directory to avoid stale evidence.
+    if any(output.iterdir()):
+        raise ValueError(f"Output directory must be empty: {output}")
+
+    capture_provider = capture_provider or PlaywrightCapture()
+    renderer = renderer or FFmpegRenderer()
+
+    captured = capture_provider.capture(project, output)
+    path = renderer.render(project, captured, output)
+    evidence = validate_output(path)
+    evidence["steps_passed"] = sum(e.kind == "step_passed" for e in captured.events)
+    evidence["assertions_passed"] = sum(e.kind == "assertion_passed" for e in captured.events)
+    visual = json.loads((output / "visual-report.json").read_text(encoding="utf-8"))
+    evidence["visual"] = {**visual["summary"], "warnings": visual["warnings"],
+                          "notes": visual["notes"], "report": "visual-report.json"}
+    return evidence
 
 
 def fail(error: Exception):
@@ -75,16 +116,7 @@ def render(project: Path, output: Path = Path("output/demo")):
         if any(output.iterdir()):
             raise ValueError(f"Output directory must be empty: {output}")
         (output / "resolved-project.json").write_text(config.model_dump_json(indent=2), encoding="utf-8")
-        typer.echo("Recording browser workflow...")
-        captured = PlaywrightCapture().capture(config, output)
-        typer.echo(f"Captured {captured.duration:.1f}s; composing video...")
-        path = FFmpegRenderer().render(config, captured, output)
-        evidence = validate_output(path)
-        evidence["steps_passed"] = sum(e.kind == "step_passed" for e in captured.events)
-        evidence["assertions_passed"] = sum(e.kind == "assertion_passed" for e in captured.events)
-        visual = json.loads((output / "visual-report.json").read_text(encoding="utf-8"))
-        evidence["visual"] = {**visual["summary"], "warnings": visual["warnings"],
-                              "notes": visual["notes"], "report": "visual-report.json"}
+        evidence = render_project(config, output)
         (output / "report.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
         typer.echo(json.dumps(evidence, indent=2))
     except Exception as error:
