@@ -22,7 +22,7 @@ The four M2.5 product pillars are already partially supported by the existing im
 | Verification (assertions, sync, visual checks, integrity, reproducibility) | Strong assertion/outcome model; diagnostics advisory only, no render E2E test | `outcomes.py`, `browser.py`, `render.py` |
 | Extension (plugins, MCP, CLI, renderers, capture providers, adapters) | Protocols exist; no discovery, registry, or CLI-driven substitution | `interfaces.py`, `cli.py` |
 
-**Central finding (documentation vs implementation):** The mandatory DF-06 documents (`DF06_ARCHITECTURE_DECISIONS.md`, `DF06_IMPLEMENTATION_PLAN.md`, `DF06_BASELINE_AUDIT.md`) describe a baseline of `main` at commit `0df562e` with 33 tests and state "No production code changed" / "Planning only". The actual `main` branch is at `ed1f658`, has 232 passing tests, and already ships the semantic-outcome capture that those documents describe as future work: `outcomes.py` (373 lines), `SCHEMA_VERSION = 2`, `capture_meta`, `CaptureOptions.semantics`, `Project.context_selector`, `Action.observe`, `outcome_captured`/`outcome_concluded` events, and assertion target descriptors. The audit's claims that `events.py` has "no schema version" and that `perform()` captures "pre-action geometry only" are contradicted by the current code. These documents are stale and must not be treated as the current state. `docs/architecture.md` and the README, by contrast, accurately describe the implemented four-layer architecture and schema-2 instrumentation.
+**Central finding (documentation vs implementation):** The mandatory DF-06 documents (`../design-decisions/DF06_ARCHITECTURE_DECISIONS.md`, `../plans/DF06_IMPLEMENTATION_PLAN.md`, `../audits/DF06_BASELINE_AUDIT.md`) describe a baseline of `main` at commit `0df562e` with 33 tests and state "No production code changed" / "Planning only". The actual `main` branch is at `ed1f658`, has 232 passing tests, and already ships the semantic-outcome capture that those documents describe as future work: `outcomes.py` (373 lines), `SCHEMA_VERSION = 2`, `capture_meta`, `CaptureOptions.semantics`, `Project.context_selector`, `Action.observe`, `outcome_captured`/`outcome_concluded` events, and assertion target descriptors. The audit's claims that `events.py` has "no schema version" and that `perform()` captures "pre-action geometry only" are contradicted by the current code. These documents are stale and must not be treated as the current state. `docs/architecture.md` and the README, by contrast, accurately describe the implemented four-layer architecture and schema-2 instrumentation.
 
 **Recommendation posture:** Extend the existing pipeline in place (AD-001). The smallest useful M2.5 improvements are (a) extracting the camera mathematics from the 589-line `render.py` into `vouchreel/camera.py` with re-exports, as already planned in AD-011; (b) a small reusable orchestration entry point so capture→render can be driven with injectable providers (extension / CLI integration); and (c) an FFmpeg-guarded render contract test. Plugin discovery, MCP, registries, strict diagnostic gates, output adapters, and narration are explicitly out of scope for M2.5.
 
@@ -156,7 +156,7 @@ Observed flow details:
 - One `Scene` per successful workflow step, from `story_start` to `story_end`; `scenes_from` copies only known `Scene` fields (`render.py:108-117`), ignoring unknown event keys (schema-1 logs render identically).
 - Camera: one constant shot per scene (`camera_shots`, `render.py:265`); `camera_keyframes` emits hold + cosine ramp + held zoom between scenes + return to full frame (`render.py:287`); `ease_expression` builds nested FFmpeg `if(between(...))` strings (`render.py:310`), silently dropping segments shorter than half a frame (`render.py:318-319`).
 - Diagnostics are advisory (`diagnose`, `render.py:451`); `visual-report.json` is written but never fails a render (`cli.py:86`).
-- Event clock: `time.monotonic()` re-based at first navigation via `log.align()` (`browser.py:704`); residual 1–3 frame offset vs recorder first frame is documented in `PLAN.md` and `docs/validation.md` as an unresolved assumption.
+- Event clock: `time.monotonic()` re-based at first navigation via `log.align()` (`browser.py:704`); residual 1–3 frame offset vs recorder first frame is documented in `../plans/PLAN.md` and `docs/validation.md` as an unresolved assumption.
 
 **Extension points as they exist today** are protocols plus plain-data functions — no discovery, no registry, no configuration-driven substitution. The core has no sample-app imports (grep for "Relay"/"sample" in `vouchreel/` returns nothing), satisfying the application-independence constraint (AD-009).
 
@@ -347,7 +347,7 @@ Explicitly deferred (not in M2.5 scope): strict diagnostic gate (AD-010), plugin
 ## 10. Risks, compatibility considerations, and explicit deferrals
 
 ### Risks
-- **Documentation staleness:** `DF06_ARCHITECTURE_DECISIONS.md`, `DF06_IMPLEMENTATION_PLAN.md`, and `DF06_BASELINE_AUDIT.md` describe `main` at `0df562e` with 33 tests and "no production code changed". Actual `main` is `ed1f658` with 232 tests and the semantic-outcome capture already merged. Any M2.5 planning must re-baseline against the actual code, not the DF-06 documents.
+- **Documentation staleness:** `../design-decisions/DF06_ARCHITECTURE_DECISIONS.md`, `../plans/DF06_IMPLEMENTATION_PLAN.md`, and `../audits/DF06_BASELINE_AUDIT.md` describe `main` at `0df562e` with 33 tests and "no production code changed". Actual `main` is `ed1f658` with 232 tests and the semantic-outcome capture already merged. Any M2.5 planning must re-baseline against the actual code, not the DF-06 documents.
 - **`render.py` monolith:** Any change to camera/caption/diagnostic code risks regressions in the FFmpeg expression chain; golden tests (`test_contracts.py`) are the mitigation.
 - **FFmpeg availability:** Render tests depend on ffmpeg (`imageio-ffmpeg` bundled in `.venv`, plus a PATH ffmpeg is supported per `ffmpeg_path()`, `render.py:32-44`).
 - **Font dependency:** Caption metrics use Pillow with Arial/DejaVu fallback (`render.py:157-167`); libass wrapping may differ — documented assumption, not an M2.5 concern.
@@ -362,7 +362,7 @@ Explicitly deferred (not in M2.5 scope): strict diagnostic gate (AD-010), plugin
 - MCP implementation (AD-009).
 - Strict diagnostic gate / `--strict` (AD-010; diagnostics stay advisory).
 - Output adapters beyond MP4; narration/audio (`-an` in `ENCODE`, `render.py:527`).
-- Intra-scene motion model, per-segment easing, outcome-aware framing, beat derivation, pacing policy, chapter grouping, second-application sample (all DF-06 workstreams, documented in `DF06_IMPLEMENTATION_PLAN.md`).
+- Intra-scene motion model, per-segment easing, outcome-aware framing, beat derivation, pacing policy, chapter grouping, second-application sample (all DF-06 workstreams, documented in `../plans/DF06_IMPLEMENTATION_PLAN.md`).
 - New module boundaries beyond `camera.py` extraction (no `diagnostics.py` yet — AD-011 allows it only once diagnostics exceed ~150 additional lines).
 
 ### Do-not-do list (per M2.5 exclusions)

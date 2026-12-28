@@ -102,14 +102,23 @@ def _clean(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return cleaned
 
 
+def _action_transition(project: Project, index: int) -> float:
+    """Camera ramp duration for a scene, using its action override when set."""
+    if 0 <= index < len(project.workflow):
+        override = project.workflow[index].transition
+        if override is not None:
+            return override
+    return project.visuals.transition
+
+
 def camera_keyframes(project: Project, scenes: list["Scene"]):
     """Zoom and focal-point keyframes. Adjacent shots hold the zoom instead of dipping to 1."""
     shots = camera_shots(project, scenes)
-    transition = project.visuals.transition
     zoom = [(0.0, 1.0)]
     x = [(0.0, project.viewport_width / 2)]
     y = [(0.0, project.viewport_height / 2)]
-    for shot in shots:
+    for index, shot in enumerate(shots):
+        transition = _action_transition(project, index)
         ramp = min(transition, max(0.05, (shot.end - shot.start) / 2))
         zoom.append((shot.start, zoom[-1][1]))
         zoom.append((shot.start + ramp, shot.zoom))
@@ -118,6 +127,7 @@ def camera_keyframes(project: Project, scenes: list["Scene"]):
         x.append((shot.start + ramp, shot.x))
         y.append((shot.start + ramp, shot.y))
     if zoom[-1][1] > 1.0001:
+        transition = _action_transition(project, len(shots) - 1)
         end = shots[-1].end
         ramp = min(transition, max(0.05, shots[-1].end - shots[-1].start))
         zoom.append((end, zoom[-1][1]))
@@ -125,7 +135,12 @@ def camera_keyframes(project: Project, scenes: list["Scene"]):
     return _clean(zoom), _clean(x), _clean(y)
 
 
-def ease_expression(points: list[tuple[float, float]]) -> str:
+EASINGS = ("cosine", "linear")
+
+
+def ease_expression(points: list[tuple[float, float]], easing: str = "cosine") -> str:
+    if easing not in EASINGS:
+        raise ValueError(f"Unsupported camera easing: {easing!r}")
     points = _clean(points)
     if len(points) < 2:
         return f"{points[0][1]:.5f}"
@@ -137,6 +152,9 @@ def ease_expression(points: list[tuple[float, float]]) -> str:
             continue
         if abs(second - first) < 1e-6:
             value = f"{first:.5f}"
+        elif easing == "linear":
+            value = (f"({first:.5f}+({second - first:.5f})*"
+                     f"max(0,min(1,(on-{frame_start:.2f})/{span:.2f})))")
         else:
             value = (f"({first:.5f}+({second - first:.5f})*(0.5-0.5*cos(PI*"
                      f"max(0,min(1,(on-{frame_start:.2f})/{span:.2f})))))")
@@ -144,11 +162,12 @@ def ease_expression(points: list[tuple[float, float]]) -> str:
     return expression
 
 
-def zoom_expressions(project: Project, scenes: list["Scene"]):
+def zoom_expressions(project: Project, scenes: list["Scene"], easing: str | None = None):
     zoom, x, y = camera_keyframes(project, scenes)
-    z_expression = ease_expression(zoom)
-    x_expression = ease_expression(x)
-    y_expression = ease_expression(y)
+    easing = project.visuals.easing if easing is None else easing
+    z_expression = ease_expression(zoom, easing=easing)
+    x_expression = ease_expression(x, easing=easing)
+    y_expression = ease_expression(y, easing=easing)
     # Clamp the focal point to an in-bounds crop throughout the zoom.
     return (z_expression,
             f"max(0,min(iw-iw/zoom,({x_expression})-iw/(2*zoom)))",

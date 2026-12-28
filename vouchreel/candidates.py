@@ -90,6 +90,17 @@ def _step_id(event: Event) -> str:
     return str(uuid.uuid5(_CANDIDATE_NAMESPACE, name))
 
 
+def _plain(value):
+    """Convert nested config models to JSON/YAML-friendly plain values."""
+    if hasattr(value, "model_dump"):
+        return value.model_dump()
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
 # ---------------------------------------------------------------------------
 # Candidate workflow model
 # ---------------------------------------------------------------------------
@@ -123,6 +134,15 @@ class CandidateStep:
     status: str = PENDING
     reasons: list[str] = field(default_factory=list)
     source_events: list[CandidateEventRef] = field(default_factory=list)
+    # Optional presentation metadata retained when supplied by a reviewed
+    # candidate or a recording event. Defaults preserve M2.6 behaviour and
+    # never invent captions, narration, cues or annotations.
+    caption: str = ""
+    chapter: str = ""
+    cues: list = field(default_factory=list)
+    annotations: list = field(default_factory=list)
+    narration: str | None = None
+    narration_offset: float = 0
 
     def mark_resolved(self) -> None:
         self.status = RESOLVED
@@ -141,7 +161,10 @@ class CandidateStep:
         return not validation_errors(self)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        data = asdict(self)
+        data["cues"] = _plain(self.cues)
+        data["annotations"] = _plain(self.annotations)
+        return data
 
 
 @dataclass
@@ -384,6 +407,12 @@ def _step_from_event(event: Event) -> CandidateStep | None:
         )
     else:
         return None
+    for key in (
+        "caption", "chapter", "cues", "annotations", "narration",
+        "narration_offset",
+    ):
+        if key in data and data[key] is not None:
+            setattr(step, key, data[key])
     classify_step(step)
     return step
 
@@ -472,6 +501,12 @@ def to_action(step: CandidateStep) -> Action:
         selector=step.selector,
         text=step.text,
         url=step.url,
+        caption=step.caption,
+        chapter=step.chapter,
+        cues=step.cues,
+        annotations=step.annotations,
+        narration=step.narration,
+        narration_offset=step.narration_offset,
     )
 
 

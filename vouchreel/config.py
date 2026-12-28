@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
@@ -40,6 +41,52 @@ class Assertion(StrictModel):
         return self
 
 
+class CaptionCue(StrictModel):
+    """One timed caption inside a scene; times are scene-relative seconds."""
+
+    text: str
+    start: float
+    end: float
+
+    @model_validator(mode="after")
+    def validate_cue(self):
+        if not self.text.strip():
+            raise ValueError("text must not be empty")
+        if not math.isfinite(self.start) or not math.isfinite(self.end):
+            raise ValueError("start and end must be finite")
+        if self.start < 0:
+            raise ValueError("start must be non-negative")
+        if self.end <= self.start:
+            raise ValueError("end must be greater than start")
+        return self
+
+
+class Annotation(StrictModel):
+    """Element-anchored explanatory label with scene-relative timing."""
+
+    text: str
+    placement: Literal["above", "below", "left", "right"] = "above"
+    start: float = 0
+    end: float | None = None
+    offset: float = 0
+
+    @model_validator(mode="after")
+    def validate_annotation(self):
+        if not self.text.strip():
+            raise ValueError("text must not be empty")
+        if not math.isfinite(self.start):
+            raise ValueError("start must be finite")
+        if self.end is not None and not math.isfinite(self.end):
+            raise ValueError("end must be finite")
+        if not math.isfinite(self.offset):
+            raise ValueError("offset must be finite")
+        if self.start < 0:
+            raise ValueError("start must be non-negative")
+        if self.end is not None and self.end <= self.start:
+            raise ValueError("end must be greater than start")
+        return self
+
+
 class Action(StrictModel):
     action: Literal["navigate", "click", "type", "scroll", "hover", "wait", "select"]
     selector: str | None = None
@@ -48,13 +95,21 @@ class Action(StrictModel):
     scroll_y: int = 500
     caption: str = ""
     chapter: str = ""
+    # Timed cues replace ``caption`` for this action when non-empty.
+    cues: list[CaptionCue] = Field(default_factory=list)
+    annotations: list[Annotation] = Field(default_factory=list)
     pause: float = Field(default=3, ge=0, le=90)
     zoom: float = Field(default=1.0, ge=1.0, le=1.65)
+    # Optional per-action camera ramp duration overriding ``Visuals.transition``.
+    transition: float | None = Field(default=None, ge=0.1, le=2)
     highlight: bool = True
     assertions: list[Assertion] = Field(default_factory=list)
     keyframe: bool = False
     # Extra selectors whose descriptors are observed around this step.
     observe: list[str] = Field(default_factory=list)
+    # Optional recorded narration and its delay after the scene starts.
+    narration: str | None = None
+    narration_offset: float = Field(default=0, ge=0, le=30)
 
     @model_validator(mode="after")
     def validate_action(self):
@@ -71,6 +126,8 @@ class Visuals(StrictModel):
     highlight: bool = True
     cursor_duration: float = Field(default=0.65, ge=0.1, le=3)
     transition: float = Field(default=0.5, ge=0.1, le=2)
+    transition_style: Literal["fade", "cut"] = "fade"
+    easing: Literal["cosine", "linear"] = "cosine"
     camera_margin: float = Field(default=0.08, ge=0, le=0.4)
     camera_min_ratio: float = Field(default=0.32, ge=0.1, le=1.0)
     caption_max_lines: int = Field(default=2, ge=1, le=4)
@@ -83,6 +140,12 @@ class CaptureOptions(StrictModel):
     max_text: int = Field(default=120, ge=0, le=1000)
 
 
+class AudioOptions(StrictModel):
+    background: str | None = None
+    background_volume: float = Field(default=0.15, ge=0, le=1)
+    narration_volume: float = Field(default=1.0, ge=0, le=1)
+
+
 class Project(StrictModel):
     url: str
     browser_channel: str | None = None
@@ -92,6 +155,7 @@ class Project(StrictModel):
     timeout_ms: int = Field(default=10000, ge=1000)
     branding: Branding = Field(default_factory=Branding)
     visuals: Visuals = Field(default_factory=Visuals)
+    audio: AudioOptions = Field(default_factory=AudioOptions)
     # Element that represents application context (a modal or other layer).
     context_selector: str = "dialog:modal"
     capture: CaptureOptions = Field(default_factory=CaptureOptions)
@@ -113,6 +177,11 @@ def load_project(path: Path) -> Project:
     project = Project.model_validate(data)
     if project.branding.font_file:
         project.branding.font_file = str(path.parent / project.branding.font_file)
+    if project.audio.background:
+        project.audio.background = str(path.parent / project.audio.background)
+    for action in project.workflow:
+        if action.narration:
+            action.narration = str(path.parent / action.narration)
     return project
 
 

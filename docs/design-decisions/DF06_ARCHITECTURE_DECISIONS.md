@@ -2,7 +2,7 @@
 
 **Phase:** DF-06 Visual Intelligence & Storytelling Refinement
 **Branch:** `feature/df-06-visual-intelligence`
-**Companion document:** `DF06_IMPLEMENTATION_PLAN.md`
+**Companion document:** `../plans/DF06_IMPLEMENTATION_PLAN.md`
 **Status:** Proposed. Not approved. No production code changed.
 
 This record captures the decisions that shape the DF-06 plan, the alternatives that were

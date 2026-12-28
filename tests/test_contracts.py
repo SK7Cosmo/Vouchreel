@@ -17,7 +17,9 @@ Determinism notes:
 import json
 from pathlib import Path
 
-from vouchreel.config import Action, Branding, Card, Project, Visuals
+from vouchreel.config import (
+    Action, AudioOptions, Branding, Card, Project, Visuals,
+)
 from vouchreel.events import Event, EventLog
 from vouchreel.interfaces import CaptureResult
 from vouchreel.render import (
@@ -425,13 +427,16 @@ def test_event_log_jsonl_envelope_contract(tmp_path, monkeypatch):
 def test_configuration_defaults_are_frozen():
     assert Visuals().model_dump() == {
         "cursor": True, "click_indicator": True, "highlight": True,
-        "cursor_duration": 0.65, "transition": 0.5, "camera_margin": 0.08,
+        "cursor_duration": 0.65, "transition": 0.5,
+        "transition_style": "fade", "easing": "cosine", "camera_margin": 0.08,
         "camera_min_ratio": 0.32, "caption_max_lines": 2,
     }
     assert Action(action="wait").model_dump() == {
         "action": "wait", "selector": None, "text": None, "url": None, "scroll_y": 500,
-        "caption": "", "chapter": "", "pause": 3, "zoom": 1.0, "highlight": True,
+        "caption": "", "chapter": "", "cues": [], "annotations": [],
+        "pause": 3, "zoom": 1.0, "transition": None, "highlight": True,
         "assertions": [], "keyframe": False, "observe": [],
+        "narration": None, "narration_offset": 0,
     }
     assert Branding().model_dump() == {
         "name": "Vouchreel", "accent": "#40D6A4", "background": "#101C2B",
@@ -446,6 +451,7 @@ def test_configuration_defaults_are_frozen():
         "url": "file:///fixture/index.html", "browser_channel": None, "headless": True,
         "viewport_width": 1600, "viewport_height": 900, "timeout_ms": 10000,
         "branding": Branding().model_dump(), "visuals": Visuals().model_dump(),
+        "audio": AudioOptions().model_dump(),
         "context_selector": "dialog:modal",
         "capture": {"semantics": "none", "max_text": 120},
     }

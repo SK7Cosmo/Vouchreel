@@ -91,4 +91,4 @@ Use feature benefit copy for captions. Allow enough reading time, and select the
 python -m pytest
 ```
 
-The browser tests use installed Chrome. See [architecture](docs/architecture.md) and [implementation plan](PLAN.md) for design and current status.
+The browser tests use installed Chrome. See [architecture](docs/architecture.md) and [implementation plan](docs/plans/PLAN.md) for design and current status.

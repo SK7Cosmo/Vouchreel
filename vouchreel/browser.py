@@ -489,6 +489,7 @@ def _execute_step(page, step, project, effects, log, index, run) -> None:
             raise
     run.before = _safe_snapshot(page, step, project)
     log.emit("story_start", index, caption=step.caption, chapter=step.chapter,
+             cues=[cue.model_dump() for cue in step.cues],
              box=box, frame=framing(page, box, project.context_selector), zoom=step.zoom)
     run.story_started = True
     if box:
