@@ -10,9 +10,10 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from typer.testing import CliRunner
 
-from vouchreel.cli import render_project
-from vouchreel.config import Action, Branding, Card, Project, Visuals
+from vouchreel.cli import app, render_project
+from vouchreel.config import Action, Branding, Card, Project, Visuals, save_project
 
 
 def _make_project() -> Project:
@@ -199,6 +200,51 @@ def test_cli_delegates_to_render_project(tmp_path):
         args = mock_render_project.call_args[0]
         assert args[0] is project
         assert args[1] == output
+
+
+@pytest.mark.parametrize("existing_empty", [False, True], ids=["fresh", "empty"])
+def test_render_cli_accepts_empty_destination(tmp_path, existing_empty):
+    project = _make_project()
+    config = tmp_path / "project.yaml"
+    save_project(project, config)
+    output = tmp_path / "output"
+    if existing_empty:
+        output.mkdir()
+
+    capture = StubCapture()
+    renderer = StubRenderer()
+    with patch("vouchreel.cli.PlaywrightCapture", return_value=capture), \
+            patch("vouchreel.cli.FFmpegRenderer", return_value=renderer), \
+            patch("vouchreel.cli.validate_output", _validate_mock(output / "walkthrough.mp4")):
+        result = CliRunner().invoke(app, ["render", str(config), "--output", str(output)])
+
+    assert result.exit_code == 0, result.output
+    assert capture.captured_with == (project, output)
+    assert renderer.rendered_with[2] == output
+    snapshot = (output / "resolved-project.json").read_text(encoding="utf-8")
+    assert json.loads(snapshot) == project.model_dump(mode="json")
+    report = (output / "report.json").read_text(encoding="utf-8")
+    assert json.loads(report)["decode"] == "passed"
+
+
+@pytest.mark.parametrize("existing_file", ["user.txt", "resolved-project.json"])
+def test_render_cli_preserves_nonempty_destination(tmp_path, existing_file):
+    config = tmp_path / "project.yaml"
+    save_project(_make_project(), config)
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / existing_file).write_bytes(b"original")
+
+    with patch("vouchreel.cli.PlaywrightCapture") as capture, \
+            patch("vouchreel.cli.FFmpegRenderer") as renderer:
+        result = CliRunner().invoke(app, ["render", str(config), "--output", str(output)])
+
+    assert result.exit_code == 1
+    assert "Output directory must be empty" in result.output
+    assert list(output.iterdir()) == [output / existing_file]
+    assert (output / existing_file).read_bytes() == b"original"
+    capture.assert_not_called()
+    renderer.assert_not_called()
 
 
 def test_render_project_returns_evidence_dict(tmp_path):

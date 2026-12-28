@@ -20,6 +20,7 @@ dist/
 # Generated outputs: rendered videos, raw recordings, keyframes,
 # screenshots, logs, reports and exploration dumps
 output/
+smoke-test/
 
 # Environment files and credentials
 .env

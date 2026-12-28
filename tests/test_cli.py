@@ -8,6 +8,7 @@ over a written events.jsonl.
 
 import json
 from pathlib import Path
+from urllib.parse import quote
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -15,12 +16,13 @@ from typer.testing import CliRunner
 
 import vouchreel.cli as cli
 from vouchreel.cli import app
-from vouchreel.events import Event
+from vouchreel.events import Event, read_events
 from vouchreel.recording import (
     INTERACTION_CLICKED,
     INTERACTION_TEXT_ENTERED,
     INTERACTION_SELECTED,
     INTERACTION_NAVIGATED,
+    RecordingSession,
 )
 
 
@@ -87,7 +89,6 @@ def test_demoforge_alias_still_available():
 def test_record_passes_url_and_output_to_session(tmp_path):
     output = tmp_path / "recordings" / "session-001"
     captured = {}
-    calls = {"sleep": 0}
 
     class FakeSession:
         def __init__(self, *, directory, start_url, **kwargs):
@@ -105,13 +106,10 @@ def test_record_passes_url_and_output_to_session(tmp_path):
             self._stopped = True
             return False
 
-    def fake_sleep(seconds):
-        calls["sleep"] += 1
-        if calls["sleep"] == 1:
+        def wait_for_interactions(self):
             raise KeyboardInterrupt()
 
-    with patch.object(cli, "RecordingSession", FakeSession), \
-            patch.object(cli.time, "sleep", fake_sleep):
+    with patch.object(cli, "RecordingSession", FakeSession):
         result = runner.invoke(app, ["record", "https://example.com",
                                      "--output", str(output)])
 
@@ -133,7 +131,6 @@ def test_record_refuses_existing_directory(tmp_path):
 
 def test_record_keyboard_interrupt_finalizes_cleanly(tmp_path):
     output = tmp_path / "recordings" / "session-001"
-    calls = {"sleep": 0}
     captured = {}
 
     class FakeSession:
@@ -149,13 +146,10 @@ def test_record_keyboard_interrupt_finalizes_cleanly(tmp_path):
             self.stopped = True
             return False
 
-    def fake_sleep(seconds):
-        calls["sleep"] += 1
-        if calls["sleep"] == 1:
+        def wait_for_interactions(self):
             raise KeyboardInterrupt()
 
-    with patch.object(cli, "RecordingSession", FakeSession), \
-            patch.object(cli.time, "sleep", fake_sleep):
+    with patch.object(cli, "RecordingSession", FakeSession):
         result = runner.invoke(app, ["record", "https://example.com",
                                      "--output", str(output)])
 
@@ -165,6 +159,53 @@ def test_record_keyboard_interrupt_finalizes_cleanly(tmp_path):
     assert captured["instance"].stopped
     assert "Stopping recording" in result.output
     assert "Recording finalized" in result.output
+
+
+def test_record_cli_lifecycle_captures_interactions(tmp_path):
+    """The record CLI captures interactions performed on its own session page."""
+    html = """<!doctype html>
+<html><body>
+<button id="btn">Click</button>
+<input id="text" type="text">
+<select id="sel"><option value="a">A</option><option value="b">B</option></select>
+</body></html>
+"""
+    data_url = "data:text/html," + quote(html)
+    output = tmp_path / "recordings" / "session-001"
+
+    class HeadlessRecordingSession(RecordingSession):
+        def __init__(self, *args, **kwargs):
+            kwargs["headless"] = True
+            super().__init__(*args, **kwargs)
+
+        def wait_for_interactions(self):
+            self._page.evaluate("""() => {
+                setTimeout(() => {
+                    const text = document.querySelector("#text");
+                    text.focus();
+                    text.value = "external";
+                    text.blur();
+                    const select = document.querySelector("#sel");
+                    select.value = "b";
+                    select.dispatchEvent(new Event("change"));
+                    document.querySelector("#btn").click();
+                }, 50);
+            }""")
+            super().wait_for_interactions()
+            assert len(self.events) == 4
+            raise KeyboardInterrupt
+
+    with patch.object(cli, "RecordingSession", HeadlessRecordingSession):
+        result = runner.invoke(app, ["record", data_url,
+                                     "--output", str(output)])
+
+    assert result.exit_code == 0, result.output
+    assert "Events captured: 5" in result.output
+    events = read_events(output / "events.jsonl")
+    kinds = [e.kind for e in events]
+    assert INTERACTION_CLICKED in kinds, kinds
+    assert INTERACTION_TEXT_ENTERED in kinds, kinds
+    assert INTERACTION_SELECTED in kinds, kinds
 
 
 # ---------------------------------------------------------------------------

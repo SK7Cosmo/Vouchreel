@@ -21,7 +21,7 @@ from vouchreel.recording import (
     SESSION_STARTED,
     SESSION_STOPPED,
 )
-from vouchreel.events import read_events
+from vouchreel.events import EventLog, read_events
 
 
 # ---------------------------------------------------------------------------
@@ -232,6 +232,37 @@ def test_stop_is_idempotent():
     session.stop()
 
     session._log.emit.assert_not_called()
+
+
+@pytest.mark.parametrize("close_fails", [False, True])
+def test_stop_records_queued_callbacks_before_final_event(tmp_path, close_fails):
+    session = RecordingSession(tmp_path, "https://example.com")
+    session._started = True
+    session._log = EventLog(tmp_path / "events.jsonl")
+    session._log.emit(SESSION_STARTED, session=session.session_id)
+    session._context = MagicMock()
+    session._browser = MagicMock()
+    session._playwright = MagicMock()
+
+    def close_context():
+        session._handle_event("click", "#btn", {"tag": "button"}, {})
+        session._handle_event("blur", "#text", {"tag": "input", "value": "test"}, {})
+        session._handle_event("change", "#sel", {"tag": "select", "value": "b"}, {})
+        if close_fails:
+            raise RuntimeError("context close failed")
+
+    session._context.close.side_effect = close_context
+    session.stop()
+    session._handle_event("click", "#late", {"tag": "button"}, {})
+    session.stop()
+
+    assert [e.kind for e in read_events(tmp_path / "events.jsonl")] == [
+        SESSION_STARTED, INTERACTION_CLICKED, INTERACTION_TEXT_ENTERED,
+        INTERACTION_SELECTED, SESSION_STOPPED,
+    ]
+    session._context.close.assert_called_once()
+    session._browser.close.assert_called_once()
+    session._playwright.stop.assert_called_once()
 
 
 def test_stop_closes_resources_even_when_flush_raises():

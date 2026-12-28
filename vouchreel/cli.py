@@ -1,6 +1,5 @@
 import json
 import sys
-import time
 from pathlib import Path
 import subprocess
 
@@ -29,6 +28,8 @@ def render_project(
     output: Path,
     capture_provider: CaptureProvider | None = None,
     renderer: Renderer | None = None,
+    *,
+    write_resolved_project: bool = False,
 ) -> dict:
     """Execute the capture -> render -> validate pipeline.
 
@@ -49,6 +50,10 @@ def render_project(
     # Each run owns a fresh directory to avoid stale evidence.
     if any(output.iterdir()):
         raise ValueError(f"Output directory must be empty: {output}")
+
+    if write_resolved_project:
+        with (output / "resolved-project.json").open("x", encoding="utf-8") as snapshot:
+            snapshot.write(project.model_dump_json(indent=2))
 
     capture_provider = capture_provider or PlaywrightCapture()
     renderer = renderer or FFmpegRenderer()
@@ -194,12 +199,7 @@ def render(project: Path, output: Path = Path("output/demo")):
     try:
         config = load_project(project)
         output = output.resolve()
-        output.mkdir(parents=True, exist_ok=True)
-        # Each run owns a fresh directory to avoid stale evidence.
-        if any(output.iterdir()):
-            raise ValueError(f"Output directory must be empty: {output}")
-        (output / "resolved-project.json").write_text(config.model_dump_json(indent=2), encoding="utf-8")
-        evidence = render_project(config, output)
+        evidence = render_project(config, output, write_resolved_project=True)
         (output / "report.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
         typer.echo(json.dumps(evidence, indent=2))
     except Exception as error:
@@ -251,7 +251,7 @@ def record(
             typer.echo("Interact with the browser, then press Ctrl+C to stop.")
             try:
                 while True:
-                    time.sleep(0.5)
+                    session.wait_for_interactions()
             except KeyboardInterrupt:
                 typer.echo("\nStopping recording...")
     except Exception as error:

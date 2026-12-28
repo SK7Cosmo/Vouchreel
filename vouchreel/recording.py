@@ -234,6 +234,10 @@ class RecordingSession:
             self.stop()
             raise
 
+    def wait_for_interactions(self) -> None:
+        """Dispatch Playwright callbacks while waiting for the next CLI poll."""
+        self._page.wait_for_timeout(500)
+
     def stop(self) -> None:
         """Stop observing, flush final values, and close browser resources.
 
@@ -244,22 +248,14 @@ class RecordingSession:
         if not self._started:
             raise RuntimeError("recording session not started")
 
-        self._stopped = True
-
         # Best-effort flush of current field values before closing.
         try:
             self._flush_values()
         except Exception:
             pass
 
-        try:
-            if self._log is not None:
-                self._log.emit(SESSION_STOPPED, session=self.session_id)
-        except Exception:
-            pass
-
-        # Close resources in reverse order; one failure must not prevent
-        # another cleanup.
+        # Closing the context can dispatch queued observer callbacks. Keep
+        # accepting them until Playwright has finished shutting down.
         if self._context is not None:
             try:
                 self._context.close()
@@ -275,6 +271,13 @@ class RecordingSession:
                 self._playwright.stop()
             except Exception:
                 pass
+
+        self._stopped = True
+        try:
+            if self._log is not None:
+                self._log.emit(SESSION_STOPPED, session=self.session_id)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Context manager
