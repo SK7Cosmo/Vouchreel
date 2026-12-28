@@ -9,7 +9,7 @@
 - DF-05: Relay sample workspace and reusable YAML workflow. The first 70.97-second render passed 10 steps and 8 assertions and decoded successfully. It was opened in Windows Media Player and inspected using extracted video frames.
 - Editable package installation succeeded. All 13 automated tests passed, including live exploration and a failed assertion with recorded diagnostics.
 - Final revised render adds status update, improves dashboard framing and removes recorder tail padding. The 75.53-second video passed 11 workflow steps, 10 assertions and a full decode check.
-- Final video opened in Windows Media Player and sampled frames inspected. See [execution and validation report](docs/validation.md).
+- Final video opened in Windows Media Player and sampled frames inspected. See [execution and validation report](../validation.md).
 - DF-06: Independent baseline validation and presentation refinement on `feat/df-06-presentation-refinement`.
   - Event clock is re-based at the first painted page; measured event/footage offset dropped from about 0.19 s to about 0.07 s.
   - Camera frames union the target with an open modal dialog, enforce a minimum context size, pad the frame and clamp the zoom to what keeps that frame visible.

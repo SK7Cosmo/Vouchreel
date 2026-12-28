@@ -129,7 +129,7 @@ The baseline branch already contains a merged DF-06 presentation-refinement slic
 
 ### Timing model [Partial]
 
-Scene times come from `time.monotonic()` re-based after navigation. The recorder's first-frame timestamp is not exposed by Playwright, so a one-to-three-frame residual offset remains (documented in `PLAN.md` and `docs/validation.md`). No per-frame or per-action video timestamp is available to the renderer. [Assumption] Linear mapping between event time and video time.
+Scene times come from `time.monotonic()` re-based after navigation. The recorder's first-frame timestamp is not exposed by Playwright, so a one-to-three-frame residual offset remains (documented in `../plans/PLAN.md` and `docs/validation.md`). No per-frame or per-action video timestamp is available to the renderer. [Assumption] Linear mapping between event time and video time.
 
 ---
 
@@ -141,7 +141,7 @@ One `Scene` is produced per successful workflow step, from `story_start` to `sto
 
 ### Narrative structure [Missing as automation; Verified as authoring]
 
-Structure is whatever the YAML author writes: step order, `chapter`, `caption`, `pause`, `zoom`, `highlight`. The Relay workflow has 11 steps with chapters such as `THE CHALLENGE`, `A SHARED VIEW`, `CREATE A DELIVERABLE`, `KEEP WORK CURRENT`, `FOCUS THE TEAM`, `FIND THE RIGHT TASK`, `THE WHOLE PICTURE`, `MAKE PROGRESS VISIBLE` (`examples/workflow.yaml`). There is no beat model, no problem/solution arc, no chapter grouping with own durations, and no automatic story drafting. `PLAN.md` lists automatic story generation as pending.
+Structure is whatever the YAML author writes: step order, `chapter`, `caption`, `pause`, `zoom`, `highlight`. The Relay workflow has 11 steps with chapters such as `THE CHALLENGE`, `A SHARED VIEW`, `CREATE A DELIVERABLE`, `KEEP WORK CURRENT`, `FOCUS THE TEAM`, `FIND THE RIGHT TASK`, `THE WHOLE PICTURE`, `MAKE PROGRESS VISIBLE` (`examples/workflow.yaml`). There is no beat model, no problem/solution arc, no chapter grouping with own durations, and no automatic story drafting. `../plans/PLAN.md` lists automatic story generation as pending.
 
 ### Captions and narration [Partial]
 
@@ -323,7 +323,7 @@ These are opportunities, not commitments. Each maps to a gap above and can be bu
 11. **Test hardening.** Numeric tests for the camera expression (evaluate the same piecewise function in Python and compare), golden ASS snapshots, an FFmpeg-guarded end-to-end render test on a tiny synthetic capture, and a test for `validate_output`. (`tests/`.)
 12. **Diagnostics as gates.** Optional strict mode that fails a render on caption overflow, out-of-crop targets or excessive static time. (`cli.py`, `render.py`.)
 
-Out of scope for this architecture unless explicitly authorised: audio narration, multi-tab stories, model-based visual review, and plugin discovery. They are listed as pending in `PLAN.md`.
+Out of scope for this architecture unless explicitly authorised: audio narration, multi-tab stories, model-based visual review, and plugin discovery. They are listed as pending in `../plans/PLAN.md`.
 
 ---
 

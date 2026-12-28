@@ -1,13 +1,23 @@
-from dataclasses import dataclass, fields, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 
 from PIL import Image, ImageDraw, ImageFont
 
+from .annotations import (
+    ANNOTATION_SAFE_MARGIN,
+    AnnotationFrame,
+    annotation_track,
+    annotation_windows,
+)
+from .audio import AudioPlan, build_audio_mux_args, plan_audio
 from .camera import (  # noqa: F401  re-exported for backward compatibility
     FPS,
     Shot,
@@ -39,6 +49,10 @@ CHAPTER_MIN_SIZE = 17
 CAPTION_BOTTOM = 26
 CHAPTER_GAP = 8
 LINE_HEIGHT = 1.2
+ANNOTATION_SIZE = 28
+ANNOTATION_MIN_SIZE = 16
+ANNOTATION_MAX_WIDTH = 560
+ANNOTATION_PADDING = 12.0
 HOLD_LIMIT = 0.75
 READING_SECONDS_PER_WORD = 0.3
 READING_BASE_SECONDS = 1.0
@@ -118,6 +132,7 @@ class Scene:
     box: dict | None = None
     zoom: float = 1.0
     frame: dict | None = None
+    cues: list = field(default_factory=list)
 
 
 def scenes_from(capture: CaptureResult) -> list[Scene]:
@@ -216,6 +231,21 @@ def fit_text(draw, value: str, brand: Branding, width: float, max_lines: int,
 
 
 @dataclass
+class CaptionCuePlan:
+    """One fitted cue on the body-relative ASS timeline."""
+
+    text: str
+    start: float
+    end: float
+    caption: str
+    size: int
+    lines: int
+    height: float
+    width: float
+    overflow: bool
+
+
+@dataclass
 class CaptionPlan:
     step: int
     chapter: str
@@ -227,6 +257,63 @@ class CaptionPlan:
     caption_height: float
     caption_width: float
     overflow: bool
+    cues: list[CaptionCuePlan] = field(default_factory=list)
+
+
+def _cue_fields(raw) -> tuple[str, float, float] | None:
+    """Read a cue whether it is a mapping (events/JSON) or a model/object."""
+    if isinstance(raw, Mapping):
+        text, start, end = raw.get("text"), raw.get("start"), raw.get("end")
+    else:
+        text = getattr(raw, "text", None)
+        start = getattr(raw, "start", None)
+        end = getattr(raw, "end", None)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        start, end = float(start), float(end)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(start) and math.isfinite(end)):
+        return None
+    if start < 0 or end <= start:
+        return None
+    return text, start, end
+
+
+def scene_cues(scene: Scene) -> list[tuple[str, float, float]]:
+    """Scene cues as ordered ``(text, absolute_start, absolute_end)`` windows.
+
+    Cue times are relative to the beginning of the scene. Absolute timestamps
+    are body-relative, stay inside the scene's rendered interval, and are
+    sorted chronologically for deterministic subtitle output.
+    """
+    windows = []
+    for raw in scene.cues:
+        fields_ = _cue_fields(raw)
+        if fields_ is None:
+            continue
+        text, start, end = fields_
+        absolute_start = scene.start + start
+        absolute_end = min(scene.start + end, scene.end)
+        if absolute_start >= scene.end or absolute_end <= absolute_start:
+            continue
+        windows.append((text, absolute_start, absolute_end))
+    windows.sort(key=lambda item: (item[1], item[2], item[0]))
+    return windows
+
+
+def _fitted_cue(draw, project: Project, available: float, text: str,
+                start: float, end: float) -> CaptionCuePlan:
+    size, caption, lines, height, fits = fit_text(
+        draw, text, project.branding, CAPTION_WIDTH,
+        project.visuals.caption_max_lines, available, CAPTION_SIZE, CAPTION_MIN_SIZE)
+    face = font(project.branding, size)
+    width = max((draw.textlength(line, font=face) for line in caption.splitlines()), default=0.0)
+    return CaptionCuePlan(
+        text=text, start=start, end=end, caption=caption, size=size,
+        lines=lines, height=height, width=width, overflow=not fits,
+    )
 
 
 def plan_captions(project: Project, scenes: list[Scene]) -> list[CaptionPlan]:
@@ -239,6 +326,27 @@ def plan_captions(project: Project, scenes: list[Scene]) -> list[CaptionPlan]:
         chapter_size, chapter, _, _, _ = fit_text(
             draw, scene.chapter, project.branding, CAPTION_WIDTH, 1, chapter_room * 1.6,
             CHAPTER_SIZE, CHAPTER_MIN_SIZE)
+        if scene.cues:
+            cue_plans = [
+                _fitted_cue(draw, project, available, text, start, end)
+                for text, start, end in scene_cues(scene)
+            ]
+            if cue_plans:
+                height = max(cue.height for cue in cue_plans)
+                width = max(cue.width for cue in cue_plans)
+                lines = max(cue.lines for cue in cue_plans)
+                size = min(cue.size for cue in cue_plans)
+                overflow = any(cue.overflow for cue in cue_plans)
+            else:
+                height, width, lines, size, overflow = 0.0, 0.0, 0, CAPTION_SIZE, False
+            plans.append(CaptionPlan(
+                step=index, chapter=chapter, chapter_size=chapter_size,
+                chapter_margin=int(round(CAPTION_BOTTOM + height + CHAPTER_GAP)),
+                caption="", caption_size=size, caption_lines=lines,
+                caption_height=height, caption_width=width, overflow=overflow,
+                cues=cue_plans,
+            ))
+            continue
         size, caption, lines, height, fits = fit_text(
             draw, scene.caption, project.branding, CAPTION_WIDTH,
             project.visuals.caption_max_lines, available, CAPTION_SIZE, CAPTION_MIN_SIZE)
@@ -253,9 +361,108 @@ def plan_captions(project: Project, scenes: list[Scene]) -> list[CaptionPlan]:
     return plans
 
 
+@dataclass
+class AnnotationPlan:
+    step: int
+    index: int
+    text: str
+    placement: str
+    start: float
+    end: float
+    x: float
+    y: float
+    width: float
+    height: float
+    wrapped: str
+    font_size: int
+    segments: list[AnnotationFrame] = field(default_factory=list)
+    missing_target: bool = False
+    clamped: bool = False
+    overflow: bool = False
+    warnings: list[str] = field(default_factory=list)
+
+
+def _measure_annotation(draw, project: Project, info: Layout, text: str):
+    max_height = max(40.0, info.band_top - info.y - 2 * ANNOTATION_SAFE_MARGIN)
+    max_width = WIDTH - 2 * ANNOTATION_SAFE_MARGIN
+    chosen = None
+    for size in range(ANNOTATION_SIZE, ANNOTATION_MIN_SIZE - 1, -2):
+        face = font(project.branding, size)
+        wrapped = wrap(draw, text, face, ANNOTATION_MAX_WIDTH)
+        lines = wrapped.splitlines() or [""]
+        text_width = max((draw.textlength(line, font=face) for line in lines), default=0.0)
+        width = text_width + 2 * ANNOTATION_PADDING
+        height = len(lines) * size * LINE_HEIGHT + 2 * ANNOTATION_PADDING
+        chosen = (wrapped, width, height, size)
+        if width <= max_width and height <= max_height:
+            return chosen
+    return chosen
+
+
+def plan_annotations(project: Project, scenes: list[Scene]) -> list[AnnotationPlan]:
+    windows = annotation_windows(project, scenes)
+    if not windows:
+        return []
+    info = layout(project)
+    draw = ImageDraw.Draw(Image.new("RGB", (4, 4)))
+    keyframes = camera_keyframes(project, scenes)
+    plans: list[AnnotationPlan] = []
+    for window in windows:
+        wrapped, width, height, size = _measure_annotation(
+            draw, project, info, window.annotation.text)
+        segments = annotation_track(
+            project, scenes, window, info, width, height, keyframes=keyframes)
+        missing = any(segment.missing_target for segment in segments)
+        clamped = any(segment.clamped for segment in segments)
+        overflow = any(segment.overflow for segment in segments)
+        label = window.annotation_index + 1
+        warnings = []
+        if missing:
+            warnings.append(
+                f"Step {window.step}: annotation {label} has no target geometry; "
+                "using fallback placement."
+            )
+        if overflow:
+            warnings.append(
+                f"Step {window.step}: annotation {label} is too large for the safe area."
+            )
+        elif clamped:
+            warnings.append(
+                f"Step {window.step}: annotation {label} was shifted to stay inside the frame."
+            )
+        first = segments[0]
+        plans.append(AnnotationPlan(
+            step=window.step,
+            index=label,
+            text=window.annotation.text,
+            placement=window.annotation.placement,
+            start=window.start,
+            end=window.end,
+            x=first.x,
+            y=first.y,
+            width=width,
+            height=height,
+            wrapped=wrapped,
+            font_size=size,
+            segments=segments,
+            missing_target=missing,
+            clamped=clamped,
+            overflow=overflow,
+            warnings=warnings,
+        ))
+    return plans
+
+
 def export_subtitles(project: Project, scenes: list[Scene], directory: Path) -> list[CaptionPlan]:
     brand = project.branding
     foreground, accent, background = map(ass_color, [brand.foreground, brand.accent, brand.background])
+    annotation_plans = plan_annotations(project, scenes)
+    annotation_style = ""
+    if annotation_plans:
+        annotation_style = (
+            f"Style: Annotation,{brand.font},{ANNOTATION_SIZE},{foreground},{foreground},"
+            f"{background},{background},0,0,0,0,100,100,0,0,3,{int(ANNOTATION_PADDING)},0,7,0,0,0,1\n"
+        )
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1920
@@ -266,24 +473,46 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Chapter,{brand.font},{CHAPTER_SIZE},{accent},{accent},{background},{background},-1,0,0,0,100,100,1,0,1,0,0,2,120,120,120,1
 Style: Caption,{brand.font},{CAPTION_SIZE},{foreground},{foreground},{background},{background},0,0,0,0,100,100,0,0,1,0,0,2,120,120,{CAPTION_BOTTOM},1
-[Events]
+{annotation_style}[Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     plans = plan_captions(project, scenes)
     ass = [header]
     srt = []
-    for plan, scene in zip(plans, scenes):
+    for step, (plan, scene) in enumerate(zip(plans, scenes), 1):
         start, end = timestamp(scene.start, True), timestamp(scene.end, True)
         if plan.chapter:
             ass.append(f"Dialogue: 0,{start},{end},Chapter,,0,0,{plan.chapter_margin},,"
                        f"{{\\fs{plan.chapter_size}}}{ass_block(plan.chapter)}\n")
-        if plan.caption:
-            ass.append(f"Dialogue: 0,{start},{end},Caption,,0,0,{CAPTION_BOTTOM},,"
-                       f"{{\\fs{plan.caption_size}}}{ass_block(plan.caption)}\n")
-        if scene.caption:
-            srt.append(f"{len(srt)+1}\n"
-                       f"{timestamp(scene.start + project.opening.duration)} --> "
-                       f"{timestamp(scene.end + project.opening.duration)}\n{scene.caption}\n")
+        if scene.cues:
+            for cue in plan.cues:
+                ass.append(
+                    f"Dialogue: 0,{timestamp(cue.start, True)},{timestamp(cue.end, True)},"
+                    f"Caption,,0,0,{CAPTION_BOTTOM},,{{\\fs{cue.size}}}{ass_block(cue.caption)}\n"
+                )
+                srt.append(
+                    f"{len(srt)+1}\n"
+                    f"{timestamp(cue.start + project.opening.duration)} --> "
+                    f"{timestamp(cue.end + project.opening.duration)}\n{cue.text}\n"
+                )
+        else:
+            if plan.caption:
+                ass.append(f"Dialogue: 0,{start},{end},Caption,,0,0,{CAPTION_BOTTOM},,"
+                           f"{{\\fs{plan.caption_size}}}{ass_block(plan.caption)}\n")
+            if scene.caption:
+                srt.append(f"{len(srt)+1}\n"
+                           f"{timestamp(scene.start + project.opening.duration)} --> "
+                           f"{timestamp(scene.end + project.opening.duration)}\n{scene.caption}\n")
+        for annotation in annotation_plans:
+            if annotation.step != step:
+                continue
+            for segment in annotation.segments:
+                ass.append(
+                    f"Dialogue: 0,{timestamp(segment.start, True)},"
+                    f"{timestamp(segment.end, True)},Annotation,,0,0,0,,"
+                    f"{{\\an7\\fs{annotation.font_size}\\pos({segment.x:.1f},{segment.y:.1f})}}"
+                    f"{ass_block(annotation.wrapped)}\n"
+                )
     (directory / "captions.ass").write_text("".join(ass), encoding="utf-8")
     (directory / "walkthrough.srt").write_text("\n".join(srt), encoding="utf-8")
     return plans
@@ -326,8 +555,26 @@ def make_card(card: Card, brand: Branding, path: Path) -> dict:
             "bottom": round(bottom, 1), "overflow": bottom > 900}
 
 
+def _annotation_diagnostics(plan: AnnotationPlan) -> dict:
+    return {
+        "step": plan.step,
+        "index": plan.index,
+        "text": plan.text,
+        "placement": plan.placement,
+        "start": round(plan.start, 3),
+        "end": round(plan.end, 3),
+        "position": {"x": round(plan.x, 1), "y": round(plan.y, 1)},
+        "size": {"width": round(plan.width, 1), "height": round(plan.height, 1)},
+        "missing_target": plan.missing_target,
+        "clamped": plan.clamped,
+        "overflow": plan.overflow,
+        "warnings": list(plan.warnings),
+    }
+
+
 def diagnose(project: Project, scenes: list[Scene], capture: CaptureResult,
-             plans: list[CaptionPlan], cards: dict) -> dict:
+             plans: list[CaptionPlan], cards: dict,
+             annotation_plans: list[AnnotationPlan] | None = None) -> dict:
     info = layout(project)
     warnings: list[str] = []
     notes: list[str] = []
@@ -361,11 +608,27 @@ def diagnose(project: Project, scenes: list[Scene], capture: CaptureResult,
         if plan.overflow:
             warnings.append(f"Step {index}: caption needs more room than the caption band "
                             f"provides at {plan.caption_size}px.")
-        words = len(scene.caption.split())
-        needed = READING_BASE_SECONDS + READING_SECONDS_PER_WORD * words
-        if scene.caption and duration + 0.05 < needed:
-            warnings.append(f"Step {index}: {duration:.2f}s may be too short for {words} words "
-                            f"(about {needed:.1f}s at a comfortable reading pace).")
+        if scene.cues:
+            entry["caption"]["cues"] = [
+                {"start": round(cue.start, 3), "end": round(cue.end, 3),
+                 "size": cue.size, "lines": cue.lines, "overflow": cue.overflow}
+                for cue in plan.cues
+            ]
+            for cue in plan.cues:
+                words = len(cue.text.split())
+                needed = READING_BASE_SECONDS + READING_SECONDS_PER_WORD * words
+                span = cue.end - cue.start
+                if words and span + 0.05 < needed:
+                    warnings.append(
+                        f"Step {index}: caption cue ({span:.2f}s) may be too short for "
+                        f"{words} words (about {needed:.1f}s at a comfortable reading pace)."
+                    )
+        else:
+            words = len(scene.caption.split())
+            needed = READING_BASE_SECONDS + READING_SECONDS_PER_WORD * words
+            if scene.caption and duration + 0.05 < needed:
+                warnings.append(f"Step {index}: {duration:.2f}s may be too short for {words} words "
+                                f"(about {needed:.1f}s at a comfortable reading pace).")
         if previous_end is not None:
             gap = max(0.0, scene.start - previous_end)
             entry["gap"] = round(gap, 3)
@@ -378,7 +641,10 @@ def diagnose(project: Project, scenes: list[Scene], capture: CaptureResult,
         if report["overflow"]:
             warnings.append(f"The {name} card text overflows its safe area "
                             f"({report['bottom']:.0f}px).")
-    return {
+    annotations_requested = any(action.annotations for action in project.workflow)
+    if annotation_plans is None and annotations_requested:
+        annotation_plans = plan_annotations(project, scenes)
+    report = {
         "viewport": [project.viewport_width, project.viewport_height],
         "composition": {"body": [info.width, info.height], "offset": [info.x, info.y],
                         "scale": round(info.ratio, 4), "caption_band": info.band_height},
@@ -387,22 +653,89 @@ def diagnose(project: Project, scenes: list[Scene], capture: CaptureResult,
         "idle_seconds": round(idle, 3),
         "cards": cards,
         "scenes": entries,
-        "warnings": warnings,
-        "notes": notes,
-        "summary": {
-            "scenes": len(entries),
-            "zoomed": sum(1 for entry in entries
-                          if entry.get("camera", {}).get("effective_zoom", 1) > 1.0),
-            "camera_limited": sum(1 for entry in entries
-                                  if entry.get("camera", {}).get("requested_zoom", 1)
-                                  > entry.get("camera", {}).get("effective_zoom", 1) + 1e-3),
-            "caption_overflow": sum(1 for plan in plans if plan.overflow),
-            "warnings": len(warnings),
-        },
     }
+    if annotations_requested:
+        annotation_plans = annotation_plans or []
+        report["annotations"] = [_annotation_diagnostics(plan) for plan in annotation_plans]
+        for plan in annotation_plans:
+            warnings.extend(plan.warnings)
+    report["warnings"] = warnings
+    report["notes"] = notes
+    report["summary"] = {
+        "scenes": len(entries),
+        "zoomed": sum(1 for entry in entries
+                      if entry.get("camera", {}).get("effective_zoom", 1) > 1.0),
+        "camera_limited": sum(1 for entry in entries
+                              if entry.get("camera", {}).get("requested_zoom", 1)
+                              > entry.get("camera", {}).get("effective_zoom", 1) + 1e-3),
+        "caption_overflow": sum(1 for plan in plans if plan.overflow),
+        "warnings": len(warnings),
+    }
+    return report
 
 
 ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-an", "-threads", "4"]
+
+
+def card_filter(card: Card, color: str, transition: float, style: str) -> str | None:
+    """Visual fade filter for a card, or ``None`` for cut transitions."""
+    if style == "cut":
+        return None
+    fade = min(transition, card.duration / 3)
+    return (f"fade=t=in:d={fade}:color={color},"
+            f"fade=t=out:st={card.duration-fade}:d={fade}:color={color}")
+
+
+def body_filter_chain(project: Project, info: Layout, z: str, x: str, y: str,
+                      fade_start: float, body_end: float, color: str) -> str:
+    """Body FFmpeg filter chain; cut style removes only the visual fades."""
+    transition = project.visuals.transition
+    filters = (
+        f"fps={FPS},zoompan=z='{z}':x='{x}':y='{y}':d=1:s={info.width}x{info.height}:fps={FPS},"
+        f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:{info.y}:color={color},ass=captions.ass"
+    )
+    if project.visuals.transition_style == "cut":
+        return filters
+    fade = max(0.1, body_end - fade_start)
+    filters += f",fade=t=in:d={transition}:color={color}"
+    filters += f",fade=t=out:st={fade_start:.3f}:d={fade:.3f}:color={color}"
+    return filters
+
+
+def plan_render_audio(project: Project, scenes: list[Scene]) -> AudioPlan:
+    """Plan audio and probe clip durations only when there are usable cues."""
+    plan = plan_audio(project, scenes, project.opening.duration)
+    if not plan.cues:
+        return plan
+    durations = {}
+    for cue in plan.cues:
+        if cue.path not in durations:
+            durations[cue.path] = probe_duration(Path(cue.path))
+    return plan_audio(project, scenes, project.opening.duration, durations)
+
+
+def mux_audio(plan: AudioPlan, video: Path, duration: float) -> None:
+    """Mux a planned audio mix into an already silent video, preserving video."""
+    resolved = AudioPlan(
+        cues=[replace(cue, path=str(Path(cue.path).resolve())) for cue in plan.cues],
+        warnings=plan.warnings,
+    )
+    if not any(cue.start < duration for cue in resolved.cues):
+        return
+    handle = tempfile.NamedTemporaryFile(
+        dir=video.parent, prefix="walkthrough-audio-", suffix=".mp4", delete=False
+    )
+    temporary = Path(handle.name)
+    handle.close()
+    temporary.unlink(missing_ok=True)
+    try:
+        run_ffmpeg(
+            video.parent,
+            build_audio_mux_args(resolved, str(video.resolve()), duration, str(temporary)),
+        )
+        os.replace(temporary, video)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 class FFmpegRenderer:
@@ -410,58 +743,85 @@ class FFmpegRenderer:
         directory = directory.resolve()
         raw = scenes_from(capture)
         scenes = hold_scenes(raw, capture.duration)
+        audio_plan = plan_render_audio(project, raw)
         plans = export_subtitles(project, scenes, directory)
+        annotation_plans = plan_annotations(project, scenes)
         bg = project.branding.background
         color = "0x" + bg.lstrip("#")
         transition = project.visuals.transition
         cards = {}
+        style = project.visuals.transition_style
         for name, card in [("opening", project.opening), ("closing", project.closing)]:
             cards[name] = make_card(card, project.branding, directory / f"{name}.png")
-            fade = min(transition, card.duration / 3)
-            run_ffmpeg(directory, ["-loop", "1", "-framerate", str(FPS), "-i", f"{name}.png",
-                "-t", str(card.duration), "-vf",
-                f"fade=t=in:d={fade}:color={color},fade=t=out:st={card.duration-fade}:d={fade}:color={color}",
-                *ENCODE, f"{name}.mp4"])
+            arguments = ["-loop", "1", "-framerate", str(FPS), "-i", f"{name}.png",
+                         "-t", str(card.duration)]
+            card_vf = card_filter(card, color, transition, style)
+            if card_vf is not None:
+                arguments += ["-vf", card_vf]
+            run_ffmpeg(directory, [*arguments, *ENCODE, f"{name}.mp4"])
         info = layout(project)
-        visual = diagnose(project, raw, capture, plans, cards)
+        visual = diagnose(project, raw, capture, plans, cards,
+                          annotation_plans=annotation_plans)
         visual["caption_hold_seconds"] = round(sum(held.end - scene.end
                                                   for held, scene in zip(scenes, raw)), 3)
+        visual["audio"] = {
+            "enabled": bool(audio_plan.cues),
+            "cues": [
+                {"kind": cue.kind, "path": cue.path, "start": cue.start,
+                 "volume": cue.volume}
+                for cue in audio_plan.cues
+            ],
+            "warnings": audio_plan.warnings,
+        }
         (directory / "visual-report.json").write_text(json.dumps(visual, indent=2), encoding="utf-8")
         z, x, y = zoom_expressions(project, scenes)
-        filters = (
-            f"fps={FPS},zoompan=z='{z}':x='{x}':y='{y}':d=1:s={info.width}x{info.height}:fps={FPS},"
-            f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:{info.y}:color={color},ass=captions.ass,"
-            f"fade=t=in:d={transition}:color={color}"
-        )
         # End the body after the final reading pause, fading over the recorder tail
         # instead of cutting into the last scene. Recorder padding is never shown.
         story_end = max((scene.end for scene in scenes), default=capture.duration)
         recording = probe_duration(capture.footage)
         if recording and recording > story_end + 0.1:
-            body_end = min(story_end + transition, recording)
+            if style == "cut":
+                body_end = story_end
+            else:
+                body_end = min(story_end + transition, recording)
             fade_start = story_end
         else:
             body_end = capture.duration
             fade_start = max(0.0, body_end - transition)
-        fade = max(0.1, body_end - fade_start)
-        filters += f",fade=t=out:st={fade_start:.3f}:d={fade:.3f}:color={color}"
+        filters = body_filter_chain(
+            project, info, z, x, y, fade_start, body_end, color)
         run_ffmpeg(directory, ["-i", str(capture.footage.resolve()), "-filter_threads", "4",
             "-vf", filters, "-t", f"{body_end:.3f}", *ENCODE, "body.mp4"])
         (directory / "segments.txt").write_text("file 'opening.mp4'\nfile 'body.mp4'\nfile 'closing.mp4'\n")
+        walkthrough = directory / "walkthrough.mp4"
         run_ffmpeg(directory, ["-f", "concat", "-safe", "0", "-i", "segments.txt",
             "-c", "copy", "-movflags", "+faststart", "walkthrough.mp4"])
-        return directory / "walkthrough.mp4"
+        if audio_plan.cues:
+            duration = probe_duration(walkthrough)
+            if not duration:
+                raise RuntimeError(
+                    f"Could not determine the duration of {walkthrough} for audio composition; "
+                    "see ffmpeg.log"
+                )
+            mux_audio(audio_plan, walkthrough, duration)
+        return walkthrough
 
 
 def validate_output(path: Path) -> dict:
     path = path.resolve()
-    result = run_ffmpeg(path.parent, ["-i", str(path), "-map", "0:v:0", "-f", "null", "-"],
-                        log="validation.log")
+    result = run_ffmpeg(path.parent, ["-i", str(path), "-map", "0:v:0", "-map", "0:a:0?",
+                                      "-f", "null", "-"], log="validation.log")
     duration = re.search(r"Duration: (\d+):(\d+):([\d.]+)", result)
     video_line = next((line for line in result.splitlines() if "Stream #" in line and "Video:" in line), "")
     if not duration or not re.search(r"1920x1080", video_line) or not re.search(r"\b30 fps", video_line):
         raise RuntimeError(f"Output does not match 1920x1080 at 30 FPS: {video_line}")
+    audio_line = next((line for line in result.splitlines() if "Stream #" in line and "Audio:" in line), "")
+    evidence = {}
+    if audio_line:
+        if not re.search(r"\baac\b", audio_line, re.IGNORECASE):
+            raise RuntimeError(f"Output audio stream is not AAC: {audio_line}")
+        evidence["audio"] = {"codec": "aac", "decode": "passed"}
     hours, minutes, seconds = map(float, duration.groups())
     return {"path": str(path), "duration_seconds": hours*3600+minutes*60+seconds,
             "resolution": [WIDTH, HEIGHT], "fps": FPS, "decode": "passed",
-            "bytes": path.stat().st_size}
+            **evidence, "bytes": path.stat().st_size}

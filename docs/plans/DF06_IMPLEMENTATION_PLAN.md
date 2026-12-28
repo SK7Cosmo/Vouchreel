@@ -3,7 +3,7 @@
 **Phase:** DF-06 Visual Intelligence & Storytelling Refinement
 **Branch:** `feature/df-06-visual-intelligence`
 **Baseline:** `main` at `0df562e` (merged presentation refinement on top of `v0.1.0`, tag `4ac2c21`)
-**Input audit:** `DF06_BASELINE_AUDIT.md`
+**Input audit:** `../audits/DF06_BASELINE_AUDIT.md`
 **Status:** Planning only. Not approved for implementation. No production code was changed to produce this document.
 
 ---
@@ -14,8 +14,8 @@
 | --- | --- |
 | Current branch | `feature/df-06-visual-intelligence` |
 | HEAD | `0df562e` (same commit as `main`) |
-| Working tree | Clean except `DF06_BASELINE_AUDIT.md`, which is untracked |
-| Audit document | Present at `DF06_BASELINE_AUDIT.md` (343 lines) |
+| Working tree | Clean except `../audits/DF06_BASELINE_AUDIT.md`, which is untracked |
+| Audit document | Present at `../audits/DF06_BASELINE_AUDIT.md` (343 lines) |
 | Tags | `v0.1.0` at `4ac2c21` |
 | Existing work | Preserved. Nothing committed, pushed, stashed or reverted. |
 
@@ -61,8 +61,8 @@ are introduced.
 | Browser capture | 63.531 s | `docs/validation.md` (v0.1.0 baseline) |
 | Final video | 77.20 s | `docs/validation.md` (DF-06 presentation refinement) |
 | Caption hold currently covering gaps | 1.233 s | `docs/validation.md` |
-| Automated tests | 33 passed | `DF06_BASELINE_AUDIT.md` |
-| Zoomed scenes | 1 of 11 (step 4, requested 1.40, effective 1.31) | `DF06_BASELINE_AUDIT.md` |
+| Automated tests | 33 passed | `../audits/DF06_BASELINE_AUDIT.md` |
+| Zoomed scenes | 1 of 11 (step 4, requested 1.40, effective 1.31) | `../audits/DF06_BASELINE_AUDIT.md` |
 
 ### 2.2 Derived baseline (from the authored workflow and current constants)
 
@@ -947,7 +947,7 @@ context-selector change allowed to land with M2 if the browser files are already
 - **Scope.** End-to-end FFmpeg-guarded test, final golden refresh, Relay before/after render,
   documentation and validation report.
 - **Files affected.** `tests/test_e2e.py` (new), `tests/test_contracts.py`, `docs/validation.md`,
-  `PLAN.md`, `README.md`.
+  `../plans/PLAN.md`, `README.md`.
 - **Implementation approach.** Generate a tiny synthetic capture (two scenes, 3 s) and render
   through FFmpeg; validate output. Run the Relay workflow with DF-06 settings and compare against
   the M1 baseline and the recorded 77.20 s video. Extract frames and review.
@@ -1042,7 +1042,7 @@ installed Chrome; they already do today. The FFmpeg test is skipped when FFmpeg 
 | AC-7 | Pacing | Zero reading warnings; caption blank at most 0.5 s; no scene below reading need; unnecessary seconds down at least 30% | Relay run + report |
 | AC-8 | Independence | Second app renders with assertions passing; no app names in `vouchreel/` | M7 run |
 | AC-9 | Quality gate | FFmpeg-guarded E2E passes where available; full suite green; no new dependency | M8 |
-| AC-10 | Documentation | `docs/architecture.md`, `docs/validation.md`, `README.md`, `PLAN.md` updated | Review |
+| AC-10 | Documentation | `docs/architecture.md`, `docs/validation.md`, `README.md`, `../plans/PLAN.md` updated | Review |
 
 Per-workstream criteria are in section 5.
 
@@ -1104,7 +1104,7 @@ the Relay sample app, and no new Python packages.
 ## 12. Handoff
 
 Planning is complete. Implementation must not start until the plan and the decisions are
-approved. The companion document is `DF06_ARCHITECTURE_DECISIONS.md`.
+approved. The companion document is `../design-decisions/DF06_ARCHITECTURE_DECISIONS.md`.
 
 Open questions for approval:
 

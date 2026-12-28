@@ -16,7 +16,12 @@ from .candidates import (
     candidate_workflow_to_project,
 )
 from .config import Project, load_project, save_project
-from .interfaces import CaptureProvider, Renderer
+from .interfaces import CaptureProvider, NarrationProvider, Renderer
+from .narration import (
+    DEFAULT_NARRATION_DIRECTORY,
+    load_narration_provider,
+    narrate_project,
+)
 from .recording import RecordingSession
 from .render import FFmpegRenderer, ffmpeg_path, validate_output
 
@@ -363,3 +368,48 @@ def generate(
 
     typer.echo(f"Project written to {output.resolve()}")
     typer.echo(f"Workflow steps: {len(project.workflow)}")
+
+
+@app.command()
+def narrate(
+    project: Path,
+    provider: str | None = typer.Option(
+        None,
+        "--provider",
+        help=(
+            "Explicit narration provider import spec (module:attribute). "
+            "No provider is bundled; normal rendering never needs one."
+        ),
+    ),
+    directory: Path = typer.Option(
+        Path(DEFAULT_NARRATION_DIRECTORY),
+        "--directory",
+        help="Project-relative directory for generated narration files.",
+    ),
+) -> None:
+    """Synthesize missing narration audio with an explicitly supplied provider.
+
+    Actions with caption/cue text and no ``narration`` path are synthesized
+    through the explicitly supplied provider and the project YAML is updated
+    with project-relative audio paths. Existing narration paths and unrelated
+    configuration are preserved. No provider is bundled, and this command is
+    never invoked implicitly by ``render`` or ``generate``.
+    """
+    try:
+        resolved = (
+            load_narration_provider(provider)
+            if isinstance(provider, str)
+            else provider
+        )
+        generated = narrate_project(
+            project, resolved, directory=directory,
+        )
+    except Exception as error:
+        fail(error)
+
+    if generated:
+        typer.echo(f"Synthesized {len(generated)} narration file(s)")
+        for audio in generated:
+            typer.echo(f"  {audio}")
+    else:
+        typer.echo("No narration actions required synthesis.")

@@ -2,7 +2,7 @@
 
 Vouchreel has four independent layers.
 
-1. **Configuration**. Pydantic models validate the declarative project and workflow loaded from YAML. Relative project URLs and branding files resolve against the configuration file. Visual options cover the cursor, click ripple, highlight, camera margin and minimum framing, zoom easing and the maximum caption lines.
+1. **Configuration**. Pydantic models validate the declarative project and workflow loaded from YAML. Relative project URLs, branding files and audio assets resolve against the configuration file. Visual options cover the cursor, click ripple, highlight, camera margin and minimum framing, camera easing (`cosine` by default or `linear`), transition duration and style (`fade` by default or `cut`), and the maximum caption lines. Each action may optionally override the camera transition duration for its scene. Optional audio options cover per-step narration (with a scene-relative offset of 0–30 seconds) and a background track with independent volumes; all audio fields default to no audio. Each step may instead carry a list of scene-relative caption cues (`CaptionCue`), which default to empty so existing `caption` behavior is unchanged. Actions may also carry scene-relative annotated callouts (`Annotation`), defaulting to empty.
 2. **Browser execution**. Playwright owns browser/context lifetimes, navigation, actions, assertions and accessibility inspection. Structured events record successful and failed execution, action timestamps, the coordinates of targeted elements and, when the configured context layer is open, the union of the target and context bounds. The event clock is aligned with the first painted page, because the recorder timeline starts there. Capturing uses Playwright's continuous browser video recording. Schema-2 instrumentation adds a `capture_meta` marker and privacy-bounded element descriptors around each step (see *Capture instrumentation and privacy*).
 3. **Visual effects**. The default DOM effects provider installs a shadow DOM overlay with a pointer, animated movement, temporary element highlights and click ripples. It does not replace application content. The overlay is pointer-transparent and follows the configured context layer when it is a native dialog. The renderer frames the target (or context) with a minimum size and margin, clamps zoom so the framed area stays in view, and eases zoom and focal-point keyframes. It draws chapter headings and explanatory captions with adaptive sizes in a reserved bottom band.
 4. **Composition**. Pillow draws branded title and closing cards and measures them for overflow. FFmpeg decodes the recorded WebM, applies the camera, captions and fades, and encodes 1920×1080 H.264 at 30 FPS. The browser body is scaled 1:1 or down into a 900-pixel-high area above a 168-pixel caption band. A concatenation step joins the opening, body and closing. The output is decoded and checked for format.
@@ -24,7 +24,7 @@ flowchart LR
 
 ## Extension interfaces
 
-`CaptureProvider` returns a `CaptureResult` that provides a footage path, structured events and elapsed duration. `Renderer` accepts this capture and validated project. `BrowserEffects` defines installation, movement, highlighting and click feedback. Replace implementations through dependency injection or direct Python orchestration. The core has no sample application imports.
+`CaptureProvider` returns a `CaptureResult` that provides a footage path, structured events and elapsed duration. `Renderer` accepts this capture and validated project. `BrowserEffects` defines installation, movement, highlighting and click feedback. `NarrationProvider` is an optional, provider-neutral synthesis seam: implementations accept narration text and a destination directory, produce an audio file, return its `Path`, and raise a clear error on failure. No concrete provider is bundled, and rendering never depends on one. Replace implementations through dependency injection or direct Python orchestration. The core has no sample application imports.
 
 ## Reusable orchestration
 
@@ -111,11 +111,116 @@ Privacy stays layered: the capture layer owns sanitization of URLs, descriptors 
 
 ## Camera model
 
-Each scene contributes a camera shot. A shot's focal frame is the target box, unioned with the configured application context (default `dialog:modal`), expanded to a minimum fraction of the viewport, padded by a configurable margin and shifted inside the viewport. The effective zoom is the smallest of the authored zoom, the zoom at which that frame exactly fills the view, and the authored limit. Zoom and focal point become time-keyframed segments interpolated with a cosine ease. A flat segment holds the current zoom between adjacent scenes, so back-to-back shots do not dip to full frame. After the last scene the zoom eases back to 1 while the body fades out.
+Each scene contributes a camera shot. A shot's focal frame is the target box, unioned with the configured application context (default `dialog:modal`), expanded to a minimum fraction of the viewport, padded by a configurable margin and shifted inside the viewport. The effective zoom is the smallest of the authored zoom, the zoom at which that frame exactly fills the view, and the authored limit. Zoom and focal point become time-keyframed segments interpolated with an ease. A flat segment holds the current zoom between adjacent scenes, so back-to-back shots do not dip to full frame. After the last scene the zoom eases back to 1 while the body fades out.
+
+### Camera easing and transitions
+
+Camera movement is independent from visual fades. `visuals.easing` selects the interpolation used by the `zoompan` expressions, `visuals.transition` is the default ramp duration, and `visuals.transition_style` controls only the opening/body/closing visual fades:
+
+- **Easing** supports `cosine` (the default, preserving existing expressions byte-for-byte) and `linear` (direct interpolation over the transition interval). Focal-point clamping and zoom bounds are unchanged. No other easing types are supported in this milestone.
+- **Per-action transition duration** is optionally set with `Action.transition` (0.1–2 seconds). It overrides `visuals.transition` for that action's camera ramp, including the final return to full frame when it belongs to the last scene. When omitted, the global duration applies. Ramps stay bounded to the scene duration so adjacent keyframes remain monotonic and valid.
+- **Visual transition style** is `fade` by default (existing card fades and body fade in/out) or `cut`. `cut` removes only the card and body fade filters, preserves card durations, keeps the camera `zoompan` movement and its configured easing active, and still concatenates opening, body and closing in order. `cut` does not disable camera movement.
+
+```yaml
+visuals:
+  transition: 0.5          # default camera ramp duration
+  transition_style: fade   # "fade" (default) or "cut"
+  easing: cosine           # "cosine" (default) or "linear"
+workflow:
+  - action: click
+    selector: "#save"
+    zoom: 1.3
+    transition: 0.8        # optional per-action camera ramp override (0.1–2s)
+```
+
+Deferred capabilities: cross-dissolves or wipes between scenes, and intra-scene multi-target camera movements (which require a timed multi-keyframe event model).
 
 ## Caption model
 
 Captions are rendered in ASS with bottom alignment inside the reserved band. Each caption is wrapped explicitly and the largest font size that fits the configured line count and band height is selected. Chapter text is placed above the caption using the measured caption block height, so wrapping cannot push text off screen. The SRT mirrors the same scenes with the opening-card offset. Long captions that do not fit at the minimum size are still rendered but reported.
+
+A step may define multiple independently timed caption cues through `CaptionCue(text, start, end)`. Start and end are seconds relative to the beginning of the step's scene; `start` must be non-negative, `end` must be greater than `start`, and text must not be empty. The capture recorder includes the cues in the `story_start` event, `scenes_from()` preserves them on the `Scene`, and `export_subtitles()` converts them to absolute body-relative timestamps (`scene.start + cue.start`, clamped to the scene's rendered end). Cues that begin at or after the scene end, or that lie outside the available video duration, are dropped; malformed entries are ignored. Cues are sorted chronologically and deterministically within a scene.
+
+ASS dialogue stays body-relative, while SRT entries add the opening-card duration so they align with the full video. Each cue gets the same adaptive wrapping and sizing as a legacy caption, and chapters still cover the whole scene. When `cues` is present and non-empty, the cues replace `Action.caption` for that step, including SRT output; when `cues` is absent or empty, the existing scene-level caption path is used unchanged (byte-identical ASS and SRT for existing projects).
+
+```yaml
+workflow:
+  - action: click
+    selector: "#save"
+    chapter: CREATE A DELIVERABLE
+    caption: Save the deliverable.
+    cues:
+      - text: Click Save to store the draft.
+        start: 0.0
+        end: 1.5
+      - text: The saved badge confirms it worked.
+        start: 1.8
+        end: 3.2
+```
+
+Known limitation: caption cues are authored (or supplied by an external process) and carry no automatic transcription, speech recognition or forced alignment; cue timing relative to narration is the author's responsibility.
+
+## Annotation model
+
+`Action.annotations` holds optional element-anchored callouts. Each `Annotation` has non-empty `text`, a `placement` of `above` (default), `below`, `left` or `right`, a non-negative scene-relative `start` (default `0`), an optional `end` that must exceed `start`, and a finite `offset` (additional separation in output pixels, default `0`). When `end` is omitted, the annotation lasts until the associated scene ends. Times are relative to the beginning of the scene and are clamped to the rendered scene interval; annotations starting at or after the scene end are not emitted. Existing projects without annotations validate unchanged, and ASS/SRT/diagnostic output is byte-identical to the previous behavior.
+
+`vouchreel/annotations.py` performs pure timing and coordinate mapping. A browser element box is mapped through the same camera crop used by `zoompan`: the scene's camera state `(zoom, focal point)` is evaluated from the existing keyframes at the annotation time, the viewport crop is computed with the existing crop bounds, and the crop is mapped into the composed 1920×1080 frame including body scaling, horizontal padding and top offset. Placement is computed around the mapped target box, then clamped to the safe body region above the caption band so labels stay inside the frame and avoid captions where practical. During a camera move the label position is sampled per output frame and emitted as contiguous ASS `\pos` events, so it follows its element through zoom and pan rather than sitting at raw browser coordinates.
+
+ASS receives an `Annotation` style and overlay dialogue events alongside captions when annotations are present. Annotations are never written to `walkthrough.srt`, caption behavior is unchanged, and audio planning/mixing is untouched. If an annotation's target has no usable bounding box, it uses a safe fallback position at the top-left of the body and records a missing-geometry diagnostic. `visual-report.json` adds an `annotations` list only when annotations are configured, recording text, placement, planned body-relative interval, computed position and size, missing-target/clamped/overflow flags and warnings; those warnings also join the report warning list. With no annotations the existing report fields and values are unchanged.
+
+```yaml
+workflow:
+  - action: click
+    selector: "#save"
+    caption: Save the deliverable.
+    annotations:
+      - text: Saves your draft
+        placement: right
+        start: 0.4
+        end: 2.0
+        offset: 8
+      - text: Confirmation appears here
+        placement: below
+        start: 1.0
+```
+
+Known limitations: labels are plain text without leader lines, arrows or icon markers; placement is clamped rather than collision-solved against other annotations or chapters; target geometry comes from the captured scene box (no per-scene re-querying during rendering); and the keyframe camera model only supports one settled target per scene, so annotations cannot track multiple intra-scene camera targets. Crossfades/wipes and intra-scene camera sequences remain deferred.
+
+## Audio planning and composition
+
+`vouchreel/audio.py` is a pure planning and filter-building module with no subprocess or capture dependency. `plan_audio(project, scenes, opening_duration, durations)` pairs `Action.narration` with rendered scenes in workflow order and returns an `AudioPlan` of ordered `AudioCue(kind, path, start, volume)` entries plus advisory warnings. Scene timestamps stay body-relative; only the plan applies the opening-card offset, placing narration at `opening.duration + scene.start + narration_offset`. Background audio starts at the full-video origin (`0.0`). Clip durations are injected by the caller, so the planner can flag narration longer than its scene or extending past the end of the body without touching media files. Missing assets and overlong clips produce warnings, never errors. Cues are sorted deterministically by start time, kind and path.
+
+Composition keeps the existing silent video path intact. Opening, body and closing are still rendered and concatenated with stream copy exactly as before. When the plan has cues, one additional FFmpeg invocation muxes a mixed audio track into the finished silent `walkthrough.mp4`: the existing video is copied without re-encoding (`-c:v copy`), audio is encoded as 48 kHz stereo AAC at 192 kbps, and the result replaces the file atomically through a temporary file in the output directory. Projects without usable audio cues (no configuration, or only missing files) take the original path with `-an`, no extra FFmpeg invocations and unchanged output.
+
+The filter graph resamples every input to 48 kHz stereo, trims it to the full-video duration, applies its configured volume and delays narrations with `adelay` to their planned absolute start. Background inputs are opened with `-stream_loop -1` and trimmed to the composed video duration, so a short track repeats instead of leaving silence at the end of the opening, body or closing, and a long track is cut at the end. Since background timing is absolute, it spans the opening card, body and closing card naturally. All cues are mixed with `amix` using `normalize=0` so configured volumes are respected, then passed through a limiter (`limit=0.95`) to avoid clipping when narration clips overlap or background is layered; the mix is padded and trimmed to the exact video duration measured from the concatenated file. `visual-report.json` records the planned cues and warnings under `audio`, and `validate_output` decodes an optional audio stream, requires AAC and reports `audio: {codec, decode}` when present while keeping silent output dictionaries unchanged.
+
+Known limitations: narration files are user-supplied (the recorder does not capture audio yet); there is no automatic ducking, fade-in/out or crossfade for background or narration clips, and no word-level caption alignment. Short background tracks loop without crossfading. Timing inherits the existing 1–3 frame event/footage offset.
+
+## Recorder-generated projects and optional narration synthesis
+
+`CandidateStep` carries optional presentation metadata alongside its recorded action fields: `caption`, `chapter`, `cues`, `annotations`, `narration` and `narration_offset`. `aggregate_events()` copies these keys from a recording event only when the source event already contains them; ordinary recorder observations contain none of them, so defaults remain unchanged. Review code can set them on a candidate before conversion. `to_action()` and `candidate_workflow_to_project()` pass the supplied metadata into the validated `Action` without inventing captions, narration, cues or annotations, and without changing confidence classification, review status or generated-YAML defaults. Invalid supplied metadata is rejected by normal `Action` validation.
+
+`NarrationProvider` in `vouchreel/interfaces.py` is the opt-in provider protocol (`synthesize(text, directory) -> Path`). `vouchreel/narration.py` contains the injectable orchestration `narrate_project(project_path, provider, ...)`: it selects workflow actions that have narration text (timed cues in chronological order, otherwise `Action.caption`) and no existing narration audio path, invokes the explicitly supplied provider for each, and writes the returned audio file under `<project-dir>/narration/step-NN/`. It then updates only those actions' `narration` entries in the project YAML with project-relative paths, leaving existing narration paths and unrelated configuration values untouched. All synthesis completes before the YAML is rewritten; a missing provider, a provider exception or a missing output file fails with a clear error and leaves the YAML unchanged.
+
+The opt-in CLI command `vouchreel narrate project.yaml --provider module:attribute` resolves an explicitly supplied provider (an instance, class or callable factory) and runs the same orchestration; without `--provider` it exits with a clear error. No provider is bundled, and `render`, `generate`, `record`, `inspect` and normal projects with prerecorded narration never load or invoke one. Rendering has no TTS or provider dependency and audio mixing is unchanged.
+
+```yaml
+workflow:
+  - action: click
+    selector: "#save"
+    caption: Save the deliverable.
+    cues:
+      - text: Click Save to store the draft.
+        start: 0.0
+        end: 1.5
+    narration: narration/step-01/voice.wav   # optional; generated or prerecorded
+    narration_offset: 0.0
+    annotations:
+      - text: Saves your draft
+        placement: right
+```
+
+Deferred and out of scope: concrete TTS providers, SDKs, network or API-key/credential management, automatic narration during rendering, voice selection, SSML controls, word-level caption alignment and audio capture in the browser recorder. Generated YAML remains compatible with existing consumers; older Vouchreel versions still reject the newer optional fields under strict schema validation.
 
 ## Timing and failure semantics
 
@@ -123,6 +228,6 @@ The event clock begins when the browser context is created and is re-based immed
 
 ## Diagnostics
 
-`visual-report.json` records the body composition, caption band, per-scene camera frame and crop, whether the target and frame are visible, caption size and line count, card text sizes, idle seconds, caption-hold seconds and reading-pace warnings. The CLI copies the summary, warnings and notes into `report.json`. Diagnostics are advisory and do not fail a render.
+`visual-report.json` records the body composition, caption band, per-scene camera frame and crop, whether the target and frame are visible, caption size and line count, card text sizes, idle seconds, caption-hold seconds and reading-pace warnings. When annotations are configured it also records each annotation's timing, placement, mapped position and geometry warnings. The CLI copies the summary, warnings and notes into `report.json`. Diagnostics are advisory and do not fail a render.
 
-Current scope includes a single browser page, top-level document interactions, and silent videos. Browser-native scroll, selectors and assertions are supported. See PLAN.md for remaining enhancements.
+Current scope includes a single browser page, top-level document interactions, and silent videos. Browser-native scroll, selectors and assertions are supported. See [PLAN.md](plans/PLAN.md) for remaining enhancements.
