@@ -114,3 +114,33 @@ def load_project(path: Path) -> Project:
     if project.branding.font_file:
         project.branding.font_file = str(path.parent / project.branding.font_file)
     return project
+
+
+def dump_project(project: Project) -> str:
+    """Serialize a validated Project to deterministic YAML.
+
+    The Project is re-validated before writing so only a valid configuration
+    can be serialized. Serialization preserves model field order
+    (``sort_keys=False``) and is deterministic for a given project, so the
+    output round-trips through :func:`load_project`.
+    """
+    validated = Project.model_validate(project.model_dump())
+    return yaml.safe_dump(
+        validated.model_dump(),
+        sort_keys=False,
+        allow_unicode=True,
+        default_flow_style=False,
+    )
+
+
+def save_project(project: Project, path: str | Path) -> Path:
+    """Write a Project to YAML at ``path`` without silently overwriting.
+
+    Raises :class:`FileExistsError` if ``path`` already exists.
+    """
+    path = Path(path)
+    if path.exists():
+        raise FileExistsError(f"refusing to overwrite existing project file: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(dump_project(project), encoding="utf-8")
+    return path

@@ -1,12 +1,23 @@
 import json
+import sys
 from pathlib import Path
 import subprocess
 
 import typer
 
 from .browser import PlaywrightCapture, explore as explore_page, launch
-from .config import Project, load_project
+from .candidates import (
+    CandidateStep,
+    CLICK,
+    NAVIGATE,
+    ProjectMetadata,
+    RESOLVED,
+    aggregate_log,
+    candidate_workflow_to_project,
+)
+from .config import Project, load_project, save_project
 from .interfaces import CaptureProvider, Renderer
+from .recording import RecordingSession
 from .render import FFmpegRenderer, ffmpeg_path, validate_output
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
@@ -17,6 +28,8 @@ def render_project(
     output: Path,
     capture_provider: CaptureProvider | None = None,
     renderer: Renderer | None = None,
+    *,
+    write_resolved_project: bool = False,
 ) -> dict:
     """Execute the capture -> render -> validate pipeline.
 
@@ -38,6 +51,10 @@ def render_project(
     if any(output.iterdir()):
         raise ValueError(f"Output directory must be empty: {output}")
 
+    if write_resolved_project:
+        with (output / "resolved-project.json").open("x", encoding="utf-8") as snapshot:
+            snapshot.write(project.model_dump_json(indent=2))
+
     capture_provider = capture_provider or PlaywrightCapture()
     renderer = renderer or FFmpegRenderer()
 
@@ -50,6 +67,77 @@ def render_project(
     evidence["visual"] = {**visual["summary"], "warnings": visual["warnings"],
                           "notes": visual["notes"], "report": "visual-report.json"}
     return evidence
+
+
+def _events_path(path: Path) -> Path:
+    """Resolve a recording argument to its events.jsonl file.
+
+    A directory argument (for example ``recordings/session-001``) is treated as
+    a recording directory and resolved to ``events.jsonl`` inside it.
+    """
+    path = Path(path)
+    if path.is_dir():
+        return path / "events.jsonl"
+    return path
+
+
+def _value_summary(step: CandidateStep) -> str:
+    """A safe, secret-free summary of a candidate step's value for display.
+
+    Only type/select steps carry a text value; a None value there means it was
+    redacted and is shown as ``[redacted]``. Click and navigate steps have no
+    text value, so ``--`` is shown. No secret value is ever echoed.
+    """
+    if step.action in {CLICK, NAVIGATE}:
+        return "--"
+    if step.text is None:
+        return "[redacted]"
+    return step.text
+
+
+def _collect_metadata(
+    *,
+    url: str | None,
+    opening_title: str | None,
+    opening_subtitle: str | None,
+    closing_title: str | None,
+    closing_subtitle: str | None,
+    branding_name: str | None,
+    interactive: bool,
+) -> ProjectMetadata | None:
+    """Collect project metadata, prompting interactively for missing fields.
+
+    Returns ``None`` when running non-interactively and required fields are
+    missing; the caller must report that as a clear error. Required fields are
+    never fabricated.
+    """
+    required = [
+        ("url", url, "Starting URL"),
+        ("opening_title", opening_title, "Opening title"),
+        ("opening_subtitle", opening_subtitle, "Opening subtitle"),
+        ("closing_title", closing_title, "Closing title"),
+        ("closing_subtitle", closing_subtitle, "Closing subtitle"),
+    ]
+    values: dict[str, str] = {}
+    missing: list[str] = []
+    for name, current, label in required:
+        if current:
+            values[name] = current
+        elif interactive:
+            values[name] = typer.prompt(label)
+        else:
+            missing.append(name)
+            values[name] = ""
+    if missing and not interactive:
+        return None
+    return ProjectMetadata(
+        url=values["url"],
+        opening_title=values["opening_title"],
+        opening_subtitle=values["opening_subtitle"],
+        closing_title=values["closing_title"],
+        closing_subtitle=values["closing_subtitle"],
+        branding_name=branding_name,
+    )
 
 
 def fail(error: Exception):
@@ -111,12 +199,7 @@ def render(project: Path, output: Path = Path("output/demo")):
     try:
         config = load_project(project)
         output = output.resolve()
-        output.mkdir(parents=True, exist_ok=True)
-        # Each run owns a fresh directory to avoid stale evidence.
-        if any(output.iterdir()):
-            raise ValueError(f"Output directory must be empty: {output}")
-        (output / "resolved-project.json").write_text(config.model_dump_json(indent=2), encoding="utf-8")
-        evidence = render_project(config, output)
+        evidence = render_project(config, output, write_resolved_project=True)
         (output / "report.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
         typer.echo(json.dumps(evidence, indent=2))
     except Exception as error:
@@ -144,3 +227,139 @@ def doctor(project: Path | None = None):
             browser.close()
     except Exception as error:
         fail(error)
+
+
+@app.command()
+def record(
+    url: str,
+    output: Path = Path("recordings/session-001"),
+) -> None:
+    """Record an interactive browser session to ``events.jsonl``.
+
+    Launches a visible browser at ``URL``. Interact with the application
+    normally, then press Ctrl+C to stop and finalize the recording.
+    """
+    output = Path(output)
+    if output.exists():
+        fail(FileExistsError(f"recording directory already exists: {output}"))
+
+    session = RecordingSession(directory=output, start_url=url)
+    try:
+        with session:
+            typer.echo(f"Recording {url}")
+            typer.echo(f"Output directory: {output.resolve()}")
+            typer.echo("Interact with the browser, then press Ctrl+C to stop.")
+            try:
+                while True:
+                    session.wait_for_interactions()
+            except KeyboardInterrupt:
+                typer.echo("\nStopping recording...")
+    except Exception as error:
+        fail(error)
+
+    typer.echo(f"Recording finalized: {output / 'events.jsonl'}")
+    typer.echo(f"Events captured: {len(session.events)}")
+
+
+@app.command()
+def inspect(path: Path) -> None:
+    """Display the candidate workflow aggregated from a recording.
+
+    Read-only: lists each candidate step in order with its action, selector,
+    safe value summary, confidence, review status, and unresolved reasons.
+    Redacted values are shown as ``[redacted]``; no secret is displayed.
+    """
+    events_file = _events_path(path)
+    try:
+        workflow = aggregate_log(events_file)
+    except Exception as error:
+        fail(error)
+
+    steps = workflow.list_steps()
+    executable = sum(1 for step in steps if step.is_executable())
+    unresolved = len(steps) - executable
+
+    typer.echo(f"Recording: {events_file}")
+    typer.echo(f"Session: {workflow.session_id}")
+    typer.echo(
+        f"Candidates: {len(steps)} "
+        f"(executable: {executable}, unresolved: {unresolved})"
+    )
+    typer.echo()
+    for index, step in enumerate(steps, 1):
+        review = "resolved" if step.status == RESOLVED else "pending"
+        readiness = "executable" if step.is_executable() else "not executable"
+        typer.echo(
+            f"{index}. {step.action:8} "
+            f"selector={step.selector!r} "
+            f"value={_value_summary(step)!r} "
+            f"url={step.url!r} "
+            f"confidence={step.confidence} "
+            f"status={review} [{readiness}]"
+        )
+        if step.reasons:
+            typer.echo(f"         reasons: {', '.join(step.reasons)}")
+
+
+@app.command()
+def generate(
+    path: Path,
+    output: Path = Path("project.yaml"),
+    url: str | None = None,
+    opening_title: str | None = None,
+    opening_subtitle: str | None = None,
+    closing_title: str | None = None,
+    closing_subtitle: str | None = None,
+    branding_name: str | None = None,
+) -> None:
+    """Generate a validated Project YAML from a recording.
+
+    Aggregates the recording, converts the reviewed candidates into a
+    :class:`vouchreel.config.Project`, and serializes it to YAML.
+
+    Project metadata (URL plus opening/closing title and subtitle) is required
+    and is never fabricated. Supply it with the ``--url``/``--opening-*``/
+    ``--closing-*`` options. When a field is missing and the terminal is
+    interactive, the CLI prompts for it; in non-interactive execution a clear
+    error is shown instead.
+
+    Incomplete or unresolved candidates prevent generation. Use the existing
+    Python review API to edit or resolve candidates before generating.
+    """
+    events_file = _events_path(path)
+    try:
+        workflow = aggregate_log(events_file)
+    except Exception as error:
+        fail(error)
+
+    metadata = _collect_metadata(
+        url=url,
+        opening_title=opening_title,
+        opening_subtitle=opening_subtitle,
+        closing_title=closing_title,
+        closing_subtitle=closing_subtitle,
+        branding_name=branding_name,
+        interactive=sys.stdin.isatty(),
+    )
+    if metadata is None:
+        missing = (
+            "--url, --opening-title, --opening-subtitle, "
+            "--closing-title and --closing-subtitle"
+        )
+        fail(ValueError(
+            "project metadata is required but was not provided; "
+            f"supply {missing} (or run in a terminal to be prompted)"
+        ))
+
+    try:
+        project = candidate_workflow_to_project(workflow, metadata)
+    except ValueError as error:
+        fail(error)
+
+    try:
+        save_project(project, output)
+    except Exception as error:
+        fail(error)
+
+    typer.echo(f"Project written to {output.resolve()}")
+    typer.echo(f"Workflow steps: {len(project.workflow)}")
