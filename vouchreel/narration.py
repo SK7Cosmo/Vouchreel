@@ -13,7 +13,6 @@ that already specify a narration audio path are left untouched.
 
 from __future__ import annotations
 
-import importlib
 import os
 from pathlib import Path
 
@@ -21,6 +20,11 @@ import yaml
 
 from .config import Action, load_project
 from .interfaces import NarrationProvider
+from .providers import (
+    ProviderError,
+    resolve_narration_provider,
+    validate_provider,
+)
 
 
 DEFAULT_NARRATION_DIRECTORY = "narration"
@@ -51,11 +55,14 @@ def _validate_provider(provider: NarrationProvider | None) -> NarrationProvider:
             "No narration provider was supplied; pass an explicit provider "
             "implementing synthesize(text, directory) -> Path."
         )
-    if not callable(getattr(provider, "synthesize", None)):
+    try:
+        return validate_provider(
+            provider, method="synthesize", label="narration provider"
+        )
+    except ProviderError as error:
         raise NarrationError(
             "Narration provider must implement synthesize(text, directory) -> Path."
-        )
-    return provider
+        ) from error
 
 
 def _relative_to(path: Path, base: Path) -> str:
@@ -167,43 +174,13 @@ def narrate_project(
 def load_narration_provider(spec: str) -> NarrationProvider:
     """Resolve a provider from an import spec such as ``module:attribute``.
 
-    The attribute may be a provider instance, a class or a factory returning a
-    provider. ``module.attribute`` is also accepted. This is a generic seam
-    for CLI use; no concrete provider or credential handling is bundled.
+    The attribute may be a provider instance, a no-argument provider class or
+    a no-argument callable factory returning a provider. ``module.attribute``
+    is also accepted, as is a bare module with a module-level ``provider``
+    attribute. This is a generic explicit seam for CLI use; no concrete
+    provider or credential handling is bundled and no discovery is performed.
     """
-    text = (spec or "").strip()
-    if not text:
-        raise NarrationError("A narration provider import path is required.")
-    if ":" in text:
-        module_name, _, attribute = text.partition(":")
-    else:
-        module_name, dot, attribute = text.rpartition(".")
-        if not dot:
-            module_name, attribute = text, ""
     try:
-        module = importlib.import_module(module_name)
-    except Exception as error:
-        raise NarrationError(
-            f"cannot import narration provider module {module_name!r}: {error}"
-        ) from error
-    obj = module
-    if attribute:
-        for part in attribute.split("."):
-            try:
-                obj = getattr(obj, part)
-            except AttributeError as error:
-                raise NarrationError(
-                    f"narration provider {text!r} was not found"
-                ) from error
-    elif not callable(getattr(obj, "synthesize", None)):
-        candidate = getattr(obj, "provider", None)
-        if candidate is not None:
-            obj = candidate
-    if not callable(getattr(obj, "synthesize", None)) and callable(obj):
-        try:
-            obj = obj()
-        except Exception as error:
-            raise NarrationError(
-                f"cannot create narration provider {text!r}: {error}"
-            ) from error
-    return _validate_provider(obj)
+        return resolve_narration_provider(spec)
+    except ProviderError as error:
+        raise NarrationError(str(error)) from error

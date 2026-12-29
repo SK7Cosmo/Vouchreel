@@ -2,6 +2,7 @@ import json
 import sys
 from pathlib import Path
 import subprocess
+from typing import Annotated
 
 import typer
 
@@ -26,6 +27,11 @@ from .narration import (
     DEFAULT_NARRATION_DIRECTORY,
     load_narration_provider,
     narrate_project,
+)
+from .providers import (
+    resolve_capture_provider,
+    resolve_renderer,
+    resolve_verification_capture_provider,
 )
 from .recording import RecordingSession
 from .render import FFmpegRenderer, ffmpeg_path, validate_output
@@ -66,8 +72,10 @@ def render_project(
         with (output / "resolved-project.json").open("x", encoding="utf-8") as snapshot:
             snapshot.write(project.model_dump_json(indent=2))
 
-    capture_provider = capture_provider or PlaywrightCapture()
-    renderer = renderer or FFmpegRenderer()
+    if capture_provider is None:
+        capture_provider = PlaywrightCapture()
+    if renderer is None:
+        renderer = FFmpegRenderer()
 
     captured = capture_provider.capture(project, output)
     path = renderer.render(project, captured, output)
@@ -240,12 +248,49 @@ def explore(project: Path, output: Path = Path("exploration.json")):
 
 
 @app.command()
-def render(project: Path, output: Path = Path("output/demo")):
+def render(
+    project: Path,
+    output: Path = Path("output/demo"),
+    capture_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--capture-provider",
+            help=(
+                "Explicit capture provider import spec (module:attribute or "
+                "module.attribute). Defaults to PlaywrightCapture()."
+            ),
+        ),
+    ] = None,
+    renderer: Annotated[
+        str | None,
+        typer.Option(
+            "--renderer",
+            help=(
+                "Explicit renderer import spec (module:attribute or "
+                "module.attribute). Defaults to FFmpegRenderer()."
+            ),
+        ),
+    ] = None,
+) -> None:
     """Execute, capture, compose and validate a walkthrough."""
     try:
         config = load_project(project)
+        resolved_capture = (
+            resolve_capture_provider(capture_provider)
+            if capture_provider is not None
+            else None
+        )
+        resolved_renderer = (
+            resolve_renderer(renderer) if renderer is not None else None
+        )
         output = output.resolve()
-        evidence = render_project(config, output, write_resolved_project=True)
+        evidence = render_project(
+            config,
+            output,
+            capture_provider=resolved_capture,
+            renderer=resolved_renderer,
+            write_resolved_project=True,
+        )
         (output / "report.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
         typer.echo(json.dumps(evidence, indent=2))
     except Exception as error:
@@ -256,12 +301,31 @@ def render(project: Path, output: Path = Path("output/demo")):
 def verify(
     project: Path,
     output: Path = Path("output/verification"),
+    capture_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--capture-provider",
+            help=(
+                "Explicit verification capture provider import spec "
+                "(module:attribute or module.attribute). Defaults to "
+                "PlaywrightCapture(verification=True)."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Execute workflow verification without rendering and write a report."""
     try:
         config = load_project(project)
+        resolved_capture = (
+            resolve_verification_capture_provider(capture_provider)
+            if capture_provider is not None
+            else None
+        )
         report = verify_project(
-            config, output.resolve(), source=project,
+            config,
+            output.resolve(),
+            capture_provider=resolved_capture,
+            source=project,
         )
     except Exception as error:
         fail(error)
