@@ -9,6 +9,10 @@
 - [M2.5 — Modular Architecture Reconnaissance](milestones/M2_5_ARCHITECTURE_RECONNAISSANCE.md)
 - [M2.6 — Structured Workflow Recording Design](milestones/M2_6_RECORDING_DESIGN.md)
 - [M2.7 — Presentation & Narration Reconnaissance](milestones/M2.7_ARCHITECTURE_RECONNAISSANCE.md)
+- [M2.7 — Final Acceptance Audit](milestones/M2.7_FINAL_ACCEPTANCE.md)
+- [M2.8 — Workflow Verification Architecture Reconnaissance](milestones/M2.8_ARCHITECTURE_RECONNAISSANCE.md)
+- [M2.8 — Final Validation and Acceptance](milestones/M2.8_FINAL_ACCEPTANCE.md)
+- [M2.9 — Extension Architecture Reconnaissance](milestones/M2.9_ARCHITECTURE_RECONNAISSANCE.md)
 
 ## Design decisions
 

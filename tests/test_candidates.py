@@ -36,6 +36,7 @@ from vouchreel.candidates import (
     to_action,
     validation_errors,
 )
+from vouchreel.config import Assertion
 from vouchreel.events import Event
 from vouchreel.recording import (
     INTERACTION_CLICKED,
@@ -602,6 +603,120 @@ def test_candidate_converts_to_action():
 
 def test_to_action_rejects_incomplete_step():
     step = CandidateStep(id="x", action=TYPE, selector="#field")  # no text
+    with pytest.raises(ValueError):
+        to_action(step)
+
+
+def test_candidate_step_defaults_to_empty_assertions():
+    step = CandidateStep(id="x", action=CLICK, selector="#btn")
+    assert step.assertions == []
+    assert step.to_dict()["assertions"] == []
+
+
+def test_candidate_assertions_serialize_as_json_friendly_plain_values():
+    assertions = [
+        Assertion(kind="visible", selector="#save-btn"),
+        Assertion(kind="hidden", selector="#spinner"),
+        Assertion(kind="text", selector="#total", expected="5"),
+        Assertion(kind="value", selector="#task-title", expected="Buy milk"),
+        Assertion(kind="url", expected="https://example.com/confirm"),
+    ]
+    step = CandidateStep(
+        id="x", action=CLICK, selector="#save-btn", assertions=assertions
+    )
+    payload = step.to_dict()
+    assert payload["assertions"] == [assertion.model_dump() for assertion in assertions]
+    json.dumps(payload)
+
+
+def test_aggregate_events_without_assertions_produces_empty_lists():
+    steps = aggregate_events(
+        [
+            event(INTERACTION_CLICKED, 1.0, session="s", selector="#save-btn", tag="button"),
+            event(INTERACTION_NAVIGATED, 2.0, session="s", url="https://example.com/confirm"),
+        ],
+        session_id="s",
+    ).list_steps()
+    assert [step.assertions for step in steps] == [[], []]
+    assert steps[0].confidence == STRONG
+    assert steps[0].reasons == []
+    assert steps[0].status == PENDING
+
+
+def test_aggregate_events_copies_explicit_assertions_without_affecting_classification():
+    assertions = [
+        {"kind": "visible", "selector": "#total"},
+        {"kind": "text", "selector": "#total", "expected": "5"},
+    ]
+    steps = aggregate_events(
+        [
+            event(INTERACTION_CLICKED, 1.0, session="s", selector="#save-btn", tag="button"),
+            event(
+                INTERACTION_CLICKED,
+                2.0,
+                session="s",
+                selector="#save-btn",
+                tag="button",
+                assertions=assertions,
+            ),
+        ],
+        session_id="s",
+    ).list_steps()
+    assert steps[0].assertions == []
+    assert steps[1].assertions == assertions
+    assert steps[1].confidence == STRONG
+    assert steps[1].reasons == []
+    assert steps[1].status == PENDING
+    assert steps[1].is_executable()
+
+
+def test_to_action_propagates_assertions_in_order():
+    assertions = [
+        Assertion(kind="visible", selector="#save-btn"),
+        Assertion(kind="hidden", selector="#spinner"),
+        Assertion(kind="text", selector="#total", expected="5"),
+        Assertion(kind="value", selector="#task-title", expected="Buy milk"),
+        Assertion(kind="url", expected="https://example.com/confirm"),
+    ]
+    step = CandidateStep(
+        id="x", action=CLICK, selector="#save-btn", assertions=assertions
+    )
+    action = to_action(step)
+    assert action.assertions == assertions
+
+
+def test_to_action_accepts_plain_dict_assertions():
+    step = CandidateStep(
+        id="x",
+        action=CLICK,
+        selector="#save-btn",
+        assertions=[{"kind": "visible", "selector": "#save-btn"}],
+    )
+    action = to_action(step)
+    assert action.assertions == [Assertion(kind="visible", selector="#save-btn")]
+
+
+def test_assertions_do_not_change_classification_reasons_or_status():
+    step = CandidateStep(
+        id="x",
+        action=CLICK,
+        selector="#save-btn",
+        assertions=[Assertion(kind="visible", selector="#save-btn")],
+    )
+    classify_step(step)
+    assert step.confidence == STRONG
+    assert step.reasons == []
+    assert step.status == PENDING
+    assert step.is_executable()
+
+
+def test_to_action_rejects_invalid_assertions():
+    step = CandidateStep(
+        id="x",
+        action=CLICK,
+        selector="#save-btn",
+        assertions=[{"kind": "text", "selector": "#total"}],
+    )
     with pytest.raises(ValueError):
         to_action(step)
 

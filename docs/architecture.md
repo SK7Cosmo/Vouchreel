@@ -24,7 +24,100 @@ flowchart LR
 
 ## Extension interfaces
 
-`CaptureProvider` returns a `CaptureResult` that provides a footage path, structured events and elapsed duration. `VerificationCapture` is the render-free counterpart: it captures the same structured events into a `VerificationResult` (events, whether execution stopped early and elapsed duration) with no footage path. `Renderer` accepts a capture and validated project. `BrowserEffects` defines installation, movement, highlighting and click feedback. `NarrationProvider` is an optional, provider-neutral synthesis seam: implementations accept narration text and a destination directory, produce an audio file, return its `Path`, and raise a clear error on failure. No concrete provider is bundled, and rendering never depends on one. Replace implementations through dependency injection or direct Python orchestration. The core has no sample application imports.
+Vouchreel has five explicit extension seams in `vouchreel/interfaces.py`. They are plain Python protocols: duck-typed implementations are accepted without inheritance, and only `NarrationProvider` is decorated with `@runtime_checkable`. There is no plugin registry, entry-point discovery, environment scan or provider field in project YAML.
+
+| Interface | Purpose | Required callable(s) | Default implementation | Explicit CLI selection |
+|---|---|---|---|---|
+| `CaptureProvider` | Capture the render footage and execution events | `capture(project, directory) -> CaptureResult` | `PlaywrightCapture()` | `render --capture-provider` |
+| `VerificationCapture` | Capture verification events without rendering | `capture(project, directory) -> VerificationResult` | `PlaywrightCapture(verification=True)` for `verify` | `verify --capture-provider` |
+| `Renderer` | Compose the final artifact and diagnostics | `render(project, capture, directory) -> Path` | `FFmpegRenderer()` | `render --renderer` |
+| `NarrationProvider` | Optionally synthesize narration audio for a project | `synthesize(text, directory) -> Path` | none bundled | `narrate --provider` |
+| `BrowserEffects` | Draw pointer, highlight and click feedback in the page | `install(context, project)`, `move(page, x, y)`, `highlight(page, box)`, `click(page)` | `DOMEffects()` | no dedicated flag; inject through a capture provider |
+
+### CaptureProvider
+
+`capture(project, directory)` receives the validated `Project` and the empty output directory, and returns a `CaptureResult(footage, events, duration)` where `footage` is a `Path`, `events` is the structured event list and `duration` is elapsed seconds. The default `PlaywrightCapture()` writes the raw browser recording, `events.jsonl` and requested keyframes into the output directory, plus a best-effort `failure.png` screenshot when capture fails. `render_project` passes the returned result to the renderer and counts its `step_passed` and `assertion_passed` events.
+
+A custom capture provider owns whatever capture artifacts it returns or requires. If `events.jsonl` is part of the expected evidence set, the capture provider must write it; `render_project` does not synthesize the event log. Inject a custom provider with `render_project(..., capture_provider=...)` or select it with `render --capture-provider module:attribute`.
+
+### Renderer contract
+
+A custom renderer must satisfy the current `render_project` orchestration contract:
+
+1. Implement `render(project, capture, directory)`, receiving the validated project, the `CaptureResult` and the output directory.
+2. Return the rendered artifact as a `Path`.
+3. Create `visual-report.json` in the output directory. It must be a JSON object containing at least a `summary` mapping, plus `warnings` and `notes`. `render_project` merges the keys of `summary` with `warnings`, `notes` and `"report": "visual-report.json"` into the evidence returned to the caller. A missing file, unreadable JSON, malformed JSON or missing required key raises an error, causing `render_project` and the CLI to fail after capture/render.
+4. Return an artifact compatible with the current FFmpeg-based `validate_output()` behavior. `render_project` always calls `validate_output(path)`, which runs FFmpeg decode validation on the returned file: it must be a decodable MP4 at 1920×1080 and 30 FPS, and any audio stream must be decodable AAC. There is no validator injection seam; `validate_output` supplies `path`, `duration_seconds`, `resolution`, `fps`, `decode`, `bytes` and optional audio evidence.
+
+The default `FFmpegRenderer` satisfies this contract and writes `walkthrough.mp4`, subtitles, cards, encoder logs and `visual-report.json`. Its `visual-report.json` includes the required `summary`, `warnings` and `notes` fields.
+
+### VerificationCapture contract
+
+`capture(project, directory)` executes the workflow without rendering and returns a `VerificationResult`-compatible object. Canonically this is `VerificationResult(events, stopped=False, duration=0.0)`. `verify_project` consumes `result.events` and passes them to `build_verification_report`; the canonical dataclass also carries `stopped` and `duration` metadata, while report execution-stop metadata is derived from the event stream itself (a terminal `step_failed` without `capture_complete`). The event data consumed by report generation includes `capture_meta` (optional), assertion events (`assertion_passed`, `assertion_failed`, `assertion_error`, `assertion_not_evaluated`, including their additive `observed` payloads), `outcome_captured`, `outcome_concluded`, `step_started`, `step_passed`, `step_failed` and `capture_complete`; the pure builder also accepts JSONL-shaped records, as detailed under *Verification report* and *Verification execution*.
+
+Output ownership is split explicitly:
+
+- `verify_project` creates the initially empty output directory, invokes the capture provider, builds the report from the returned events and writes `verification-report.json`. It never writes `events.jsonl`.
+- The default `PlaywrightCapture(verification=True)` writes `<directory>/events.jsonl` through `EventLog` during capture, and does not record video, render, take screenshots/keyframes or require FFmpeg.
+- A custom `VerificationCapture` owns writing `events.jsonl` when that evidence artifact is required. `verify_project` neither creates it automatically nor overwrites a file the provider wrote.
+
+Inject a custom verification provider with `verify_project(..., capture_provider=...)` or select it with `verify --capture-provider module:attribute`.
+
+### NarrationProvider contract
+
+`NarrationProvider` is the opt-in synthesis seam (`synthesize(text, directory) -> Path`). Implementations receive narration text and a destination directory, write an audio file inside that directory and return its `Path`; failures must raise a clear error. No concrete provider is bundled, and rendering never depends on one. Python callers inject an instance into `narrate_project`; CLI users select one with `narrate --provider` or through the shared resolver. A minimal custom implementation:
+
+```python
+from pathlib import Path
+
+
+class MyNarrationProvider:
+    def synthesize(self, text: str, directory: Path) -> Path:
+        output = directory / "voice.wav"
+        # Synthesize audio for ``text`` and write it to ``output``.
+        return output
+```
+
+The full orchestration behavior (which actions are selected, destination layout, YAML updates and failure handling) is documented under *Recorder-generated projects and optional narration synthesis*.
+
+### BrowserEffects contract
+
+`BrowserEffects` controls the in-browser visual feedback used by render capture. `install(context, project)` attaches the effect layer to a Playwright context; `move(page, x, y)` positions the pointer, `highlight(page, box)` highlights a target rectangle and `click(page)` triggers click feedback. The default `DOMEffects` installs a shadow-DOM overlay with pointer, highlight and click ripple. Effects are installed only during render capture and are skipped by verification.
+
+Inject custom effects through a capture provider: `PlaywrightCapture(effects=MyEffects())`. There is no dedicated CLI `--effects` option; a configured capture provider can still be supplied explicitly via `render --capture-provider` if custom effects are needed from the CLI.
+
+```python
+from pathlib import Path
+from vouchreel.browser import PlaywrightCapture
+from vouchreel.cli import render_project
+
+
+class MyEffects:
+    def install(self, context, project) -> None:
+        ...  # attach page scripts/overlays
+
+    def move(self, page, x: float, y: float) -> None:
+        ...
+
+    def highlight(self, page, box: dict) -> None:
+        ...
+
+    def click(self, page) -> None:
+        ...
+
+
+render_project(
+    Path("examples/workflow.yaml"),
+    Path("output/my-run"),
+    capture_provider=PlaywrightCapture(effects=MyEffects()),
+)
+```
+
+### Explicit provider resolution and CLI selection
+
+Providers are always selected explicitly. Python callers may pass already-constructed objects to `render_project`, `verify_project`, `PlaywrightCapture` and `narrate_project`. CLI commands accept explicit import specifications: `render` takes `--capture-provider` and `--renderer`, `verify` takes `--capture-provider`, and `narrate` takes `--provider`. Specifications use `module:attribute` or `module.attribute` and resolve to an existing provider instance, a no-argument provider class (instantiated by Vouchreel) or a no-argument callable factory returning a provider instance. A bare module specification may resolve a module-level `provider` attribute when the module itself does not satisfy the contract. The shared resolver in `vouchreel/providers.py` validates required callable methods: `capture(project, directory) -> CaptureResult` for `CaptureProvider`, `capture(project, directory) -> VerificationResult` for `VerificationCapture`, `render(project, capture, directory) -> Path` for `Renderer`, and `synthesize(text, directory) -> Path` for `NarrationProvider`. Missing modules or attributes, invalid specifications, constructor/factory failures and non-conforming providers fail with deterministic errors. `render` and `verify` resolve their explicit specifications before creating output artifacts so an invalid specification leaves no partial output directory.
+
+Explicit provider specifications execute trusted Python code with the caller's privileges: importing a module runs its top-level code and resolving a class or factory calls it. There is no sandbox, and specifications should only come from trusted operator input. There is no plugin discovery, entry-point registry, environment variable lookup or configuration-based provider selection; provider choice is never stored in project YAML. When CLI options are omitted, the existing defaults are used: `PlaywrightCapture()` and `FFmpegRenderer()` for `render`, and `PlaywrightCapture(verification=True)` for `verify`.
 
 ## Reusable orchestration
 
@@ -44,11 +137,22 @@ Example::
 
 Custom implementations::
 
+    import json
+    from pathlib import Path
+
     class MyCapture:
-        def capture(self, project, directory) -> CaptureResult: ...
+        def capture(self, project, directory) -> CaptureResult:
+            ...
 
     class MyRenderer:
-        def render(self, project, capture, directory) -> Path: ...
+        def render(self, project, capture, directory) -> Path:
+            artifact = directory / "walkthrough.mp4"
+            ...  # render a validated 1920x1080, 30 FPS MP4 artifact
+            (directory / "visual-report.json").write_text(
+                json.dumps({"summary": {}, "warnings": [], "notes": []}),
+                encoding="utf-8",
+            )
+            return artifact
 
     evidence = render_project(
         Path("examples/workflow.yaml"),
@@ -57,7 +161,7 @@ Custom implementations::
         renderer=MyRenderer(),
     )
 
-`vouchreel.cli.verify_project(project, output, capture_provider=None, *, source=None)` is the equivalent public entry point for standalone verification without rendering; see *Verification execution* below. Coding agents and future MCP adapters can consume the exploration JSON, execution JSONL and verification report through stable field names. Workflows can be authored from text-only inspection and explicit selectors. The initial CLI is a thin adapter around the Python API.
+`vouchreel.cli.verify_project(project, output, capture_provider=None, *, source=None)` is the equivalent public entry point for standalone verification without rendering; see *Verification execution* below. Custom verification capture systems inject a `VerificationCapture` implementation directly, for example `verify_project(Path("examples/workflow.yaml"), Path("output/verification"), capture_provider=MyVerificationCapture())`; `verify_project` consumes its returned events, writes `verification-report.json`, and leaves `events.jsonl` ownership to the provider. Coding agents and future MCP adapters can consume the exploration JSON, execution JSONL and verification report through stable field names. Workflows can be authored from text-only inspection and explicit selectors. The initial CLI is a thin adapter around the Python API.
 
 ## Capture instrumentation and privacy
 
@@ -133,16 +237,16 @@ Workflow precedence is `FAIL > UNVERIFIED > PASS > OBSERVED`, with zero-assertio
 
 ## Verification execution
 
-`vouchreel.cli.verify_project(project, output, capture_provider=None, *, source=None)` runs standalone workflow verification and writes `verification-report.json` into an initially empty output directory (by default `PlaywrightCapture(verification=True)`). It accepts a project YAML `Path` or an already-loaded `Project` and an optional injected `VerificationCapture` stub. It never constructs a renderer, invokes FFmpeg, records video, takes screenshots or captures keyframes, and does not require any visual, audio, camera or annotation configuration to execute. The pure report builder and writer in `vouchreel/verification.py` remain independent of these layers.
+`vouchreel.cli.verify_project(project, output, capture_provider=None, *, source=None)` runs standalone workflow verification and writes `verification-report.json` into an initially empty output directory (by default `PlaywrightCapture(verification=True)`). It accepts a project YAML `Path` or an already-loaded `Project` and an optional injected `VerificationCapture` stub. `verify_project` writes only `verification-report.json`; the default provider writes `events.jsonl` alongside it, while an injected provider owns that file if required. It never constructs a renderer, invokes FFmpeg, records video, takes screenshots or captures keyframes, and does not require any visual, audio, camera or annotation configuration to execute. The pure report builder and writer in `vouchreel/verification.py` remain independent of these layers.
 
 Verification reuses the existing browser action dispatch, targets, `evaluate_assertion`/`check_assertion` semantics and event vocabulary. It runs as a browser context without video recording, effects overlay installation, pointer animations, step pauses or keyframe screenshots. Assertion events keep their existing payload shape and include the additive `observed` object described above.
 
 - **Continue after definitive failures:** a failed assertion, or an assertion evaluation error such as a detached target or invalid selector, is recorded with its existing status and reason. Remaining assertions in the step and later workflow steps are still evaluated as long as the browser page is usable.
-- **Stop safely on execution errors:** browser/session/page loss, a failed action or unsafe navigation stops verification. A started step receives the existing terminal outcome (for example `inconclusive` with `page_unavailable`, `target_missing` or `capture_aborted`); a bounded `step_failed` event is the final record. Assertions in a started step that could not be evaluated are recorded `not_evaluated` using existing events; steps that never ran stay unobserved in the report as `UNVERIFIED` (`step_not_run`), and no outcomes, assertion events or observations are invented for them. An `events.jsonl` log may remain in the output directory for inspection.
+- **Stop safely on execution errors:** browser/session/page loss, a failed action or unsafe navigation stops verification. A started step receives the existing terminal outcome (for example `inconclusive` with `page_unavailable`, `target_missing` or `capture_aborted`); a bounded `step_failed` event is the final record. Assertions in a started step that could not be evaluated are recorded `not_evaluated` using existing events; steps that never ran stay unobserved in the report as `UNVERIFIED` (`step_not_run`), and no outcomes, assertion events or observations are invented for them. The default provider leaves `events.jsonl` in the output directory for inspection; custom providers are responsible for writing that log when needed.
 - **Completed workflows:** when every step executes, even with failed assertions, verification emits `capture_complete`. A failed step still emits `step_failed` after its conclusion, but the report shows `execution.stopped: false`.
 - **Setup failures:** an invalid project, a non-empty output directory, or a browser launch/context failure before verification begins raises an error before any report is written. An initial page navigation failure after the browser session exists is recorded as a stopped execution with `step: null`.
 
-The CLI command `vouchreel verify project.yaml [--output output/verification]` loads and validates the project first, calls `verify_project`, prints the report JSON and writes `verification-report.json`. It exits `0` only when the overall report status is `PASS`; `FAIL`, `UNVERIFIED`, `NOT_ASSERTED`, `OBSERVED` or any setup error exit nonzero. `render` and `PlaywrightCapture().capture` keep their existing fail-fast assertion behavior and rendering pipeline unchanged; `render` does not require or produce a verification report.
+The CLI command `vouchreel verify project.yaml [--output output/verification] [--capture-provider module:attribute]` loads and validates the project first, resolves any explicit verification capture provider before creating output artifacts, calls `verify_project`, prints the report JSON and writes `verification-report.json`. It exits `0` only when the overall report status is `PASS`; `FAIL`, `UNVERIFIED`, `NOT_ASSERTED`, `OBSERVED` or any setup error exit nonzero. `render` and `PlaywrightCapture().capture` keep their existing fail-fast assertion behavior and rendering pipeline unchanged; `render` does not require or produce a verification report.
 
 ## Camera model
 
@@ -233,11 +337,21 @@ Known limitations: narration files are user-supplied (the recorder does not capt
 
 ## Recorder-generated projects and optional narration synthesis
 
-`CandidateStep` carries optional presentation metadata alongside its recorded action fields: `caption`, `chapter`, `cues`, `annotations`, `narration` and `narration_offset`. `aggregate_events()` copies these keys from a recording event only when the source event already contains them; ordinary recorder observations contain none of them, so defaults remain unchanged. Review code can set them on a candidate before conversion. `to_action()` and `candidate_workflow_to_project()` pass the supplied metadata into the validated `Action` without inventing captions, narration, cues or annotations, and without changing confidence classification, review status or generated-YAML defaults. Invalid supplied metadata is rejected by normal `Action` validation.
+`CandidateStep` carries optional presentation metadata and user-authored assertions alongside its recorded action fields: `caption`, `chapter`, `cues`, `annotations`, `narration`, `narration_offset` and `assertions`. `aggregate_events()` copies these keys from a recording event only when the source event already contains them; ordinary recorder observations contain none of them, so defaults (including empty `assertions`) remain unchanged and no assertions are generated from recorded interactions or observed browser data. Review code can set these metadata values or assertions on a candidate before conversion. `CandidateStep.to_dict()` serializes assertions and nested metadata as JSON/YAML-friendly plain values, preserving assertion order and fields. `to_action()` and `candidate_workflow_to_project()` pass the supplied metadata and assertions into the validated `Action`, so they survive project generation and YAML round-trips (`save_project()`/`load_project()`), without changing confidence classification, review status or generated-YAML defaults. Invalid supplied metadata or assertions are rejected by normal `Action`/`Assertion` validation during conversion, with candidate-step context in `candidate_workflow_to_project()` errors.
 
 `NarrationProvider` in `vouchreel/interfaces.py` is the opt-in provider protocol (`synthesize(text, directory) -> Path`). `vouchreel/narration.py` contains the injectable orchestration `narrate_project(project_path, provider, ...)`: it selects workflow actions that have narration text (timed cues in chronological order, otherwise `Action.caption`) and no existing narration audio path, invokes the explicitly supplied provider for each, and writes the returned audio file under `<project-dir>/narration/step-NN/`. It then updates only those actions' `narration` entries in the project YAML with project-relative paths, leaving existing narration paths and unrelated configuration values untouched. All synthesis completes before the YAML is rewritten; a missing provider, a provider exception or a missing output file fails with a clear error and leaves the YAML unchanged.
 
-The opt-in CLI command `vouchreel narrate project.yaml --provider module:attribute` resolves an explicitly supplied provider (an instance, class or callable factory) and runs the same orchestration; without `--provider` it exits with a clear error. No provider is bundled, and `render`, `generate`, `record`, `inspect` and normal projects with prerecorded narration never load or invoke one. Rendering has no TTS or provider dependency and audio mixing is unchanged.
+The opt-in CLI command `vouchreel narrate project.yaml --provider module:attribute` resolves an explicitly supplied provider through the shared explicit resolver (an instance, no-argument class or no-argument callable factory, with `module.attribute` and bare-module `provider` fallback accepted) and runs the same orchestration; without `--provider` it exits with a clear error. No provider is bundled, and `render`, `generate`, `record`, `inspect` and normal projects with prerecorded narration never load or invoke one. Rendering has no TTS or provider dependency and audio mixing is unchanged.
+
+CLI provider examples:
+
+```powershell
+vouchreel render project.yaml --output output/demo --capture-provider myproviders.capture:Provider --renderer myproviders.render:Renderer
+vouchreel verify project.yaml --output output/verification --capture-provider myproviders.verify:Provider
+vouchreel narrate project.yaml --provider myproviders.narration:Provider
+```
+
+Each specification runs trusted code. Invalid specifications fail before output directories are created.
 
 ```yaml
 workflow:

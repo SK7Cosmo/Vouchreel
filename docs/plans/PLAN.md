@@ -18,18 +18,22 @@
   - Captions are held across inter-scene gaps (1.23 s of previously blank time in the Relay run) and the body fades out after the final reading pause.
   - `visual-report.json` records camera crops, caption fit, card fit, idle time and reading-pace warnings.
   - Revised Relay walkthrough: 77.20 s, 1920×1080 at 30 FPS, 11 steps, 10 assertions, full decode, zero visual warnings. 33 automated tests pass.
+- M2.6: Passive browser recording, event aggregation/inspection and candidate workflow generation (`record`, `inspect`, `generate`), with strict YAML output and explicit selector-based authoring.
+- M2.7: Presentation and optional narration: multi-cue captions, camera easing and per-action transitions, element-anchored annotations, optional audio/narration planning and composition, and explicit `narrate --provider` synthesis. An M2.7 acceptance audit was completed with notes.
+- M2.8: Standalone workflow verification: additive assertion observations, pure deterministic `verification-report.json` builder/writer, render-free verification execution with continued assertions and safe stopping, and `vouchreel verify`. Candidate assertion propagation was deferred to M2.9.
+- M2.9: Extension architecture completed: candidate assertion propagation (M2.8 Slice 4), shared explicit provider resolution with narration class-loading fix, `render`/`verify` CLI provider options, and documented/contract-tested extension interfaces.
 
 ## Pending extensions
 
-- Optional narration and audio composition, automatic story drafting, dynamic plugin discovery, multi-page and cross-origin frame automation, and broader browser compatibility.
+- Automatic story drafting, multi-page and cross-origin frame automation, and broader browser compatibility.
 - Semantic (model-based) visual review. Current validation is geometric and frame-sampled.
 
 ## Known limitations
 
-- Silent, single-page desktop Chromium walkthroughs. Multi-tab stories and narration are future extensions.
+- Single-page desktop Chromium walkthroughs; browser recordings are silent and multi-tab stories remain future extensions. Audio and narration are supplied through project configuration or explicit narration synthesis.
 - A residual synchronization offset of roughly one to three frames remains because the recorder's first frame timestamp is not exposed by Playwright.
 - Caption metrics are estimated with Pillow using the configured font (Arial fallback); an exotic font may wrap differently in libass.
 - Visual diagnostics are advisory. They are written to the report and shown by the CLI but do not fail a render.
-- Workflows are authored via YAML. Automatic story generation, recorder-driven workflow authoring and plugin discovery are pending.
+- Workflows are authored via YAML or generated from reviewed recorded interactions (`record`, `inspect`, `generate`). Automatic story drafting and dynamic plugin discovery remain deferred.
 - Initial visual effects target top-level documents and native modal dialogs. Cross-origin frame overlays are pending.
 - Visual review is performed on extracted frames. No automated semantic check exists for arbitrary layouts.

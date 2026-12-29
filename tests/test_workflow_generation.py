@@ -264,6 +264,126 @@ def test_conversion_does_not_auto_verify_or_mark_resolved():
     assert steps[0].status == "pending"
 
 
+def test_single_assertion_propagates_to_project_and_yaml(tmp_path):
+    assertion = Assertion(kind="value", selector="#task-title", expected="Buy milk")
+    workflow = CandidateWorkflow(
+        session_id="s",
+        steps=[
+            CandidateStep(
+                id="a",
+                action=TYPE,
+                selector="#task-title",
+                text="Buy milk",
+                assertions=[assertion],
+            )
+        ],
+    )
+    project = candidate_workflow_to_project(workflow, metadata("https://example.com/"))
+    assert project.workflow[0].assertions == [assertion]
+    path = tmp_path / "generated.yaml"
+    save_project(project, path)
+    loaded = load_project(path)
+    assert loaded == project
+    assert loaded.workflow[0].assertions == [assertion]
+
+
+def test_multiple_assertions_all_kinds_propagate_in_order_and_round_trip(tmp_path):
+    assertions = [
+        Assertion(kind="visible", selector="#save-btn"),
+        Assertion(kind="hidden", selector="#spinner"),
+        Assertion(kind="text", selector="#total", expected="5"),
+        Assertion(kind="value", selector="#task-title", expected="Buy milk"),
+        Assertion(kind="url", expected="https://example.com/confirm"),
+    ]
+    workflow = CandidateWorkflow(
+        session_id="s",
+        steps=[
+            CandidateStep(
+                id="a",
+                action=CLICK,
+                selector="#save-btn",
+                assertions=assertions,
+            ),
+            CandidateStep(
+                id="b",
+                action=NAVIGATE,
+                url="https://example.com/confirm",
+                assertions=[{"kind": "visible", "selector": "#confirmation"}],
+            ),
+        ],
+    )
+    project = candidate_workflow_to_project(workflow, metadata("https://example.com/"))
+    assert project.workflow[0].assertions == assertions
+    assert project.workflow[1].assertions == [
+        Assertion(kind="visible", selector="#confirmation")
+    ]
+    path = tmp_path / "generated.yaml"
+    save_project(project, path)
+    loaded = load_project(path)
+    assert loaded == project
+    assert loaded.workflow[0].assertions == assertions
+    assert loaded.workflow[1].assertions == [
+        Assertion(kind="visible", selector="#confirmation")
+    ]
+
+
+def test_recorded_event_assertions_propagate_but_are_never_generated(tmp_path):
+    workflow = aggregate_events(
+        [
+            event(INTERACTION_CLICKED, 1.0, session="s", selector="#save-btn", tag="button"),
+            event(
+                INTERACTION_CLICKED,
+                2.0,
+                session="s",
+                selector="#save-btn",
+                tag="button",
+                assertions=[
+                    {"kind": "text", "selector": "#total", "expected": "5"}
+                ],
+            ),
+        ],
+        session_id="s",
+    )
+    assert workflow.list_steps()[0].assertions == []
+    assert workflow.list_steps()[1].assertions == [
+        {"kind": "text", "selector": "#total", "expected": "5"}
+    ]
+    assert workflow.list_steps()[1].confidence == "strong"
+    assert workflow.list_steps()[1].reasons == []
+
+    project = candidate_workflow_to_project(workflow, metadata("https://example.com/"))
+    assert project.workflow[0].assertions == []
+    assert project.workflow[1].assertions == [
+        Assertion(kind="text", selector="#total", expected="5")
+    ]
+    path = tmp_path / "generated.yaml"
+    save_project(project, path)
+    loaded = load_project(path)
+    assert loaded == project
+    assert loaded.workflow[0].assertions == []
+    assert loaded.workflow[1].assertions == [
+        Assertion(kind="text", selector="#total", expected="5")
+    ]
+
+
+def test_invalid_candidate_assertion_rejected_with_step_context(tmp_path):
+    workflow = CandidateWorkflow(
+        session_id="s",
+        steps=[
+            CandidateStep(id="step-bad", action=CLICK, selector="#save-btn"),
+            CandidateStep(
+                id="step-invalid",
+                action=CLICK,
+                selector="#save-btn",
+                assertions=[{"kind": "text", "selector": "#total"}],
+            ),
+        ],
+    )
+    with pytest.raises(ValueError, match=r"candidate step 1 \(id=step-invalid\)"):
+        candidate_workflow_to_project(workflow, metadata("https://example.com/"))
+    assert not (tmp_path / "generated.yaml").exists()
+
+
 # ---------------------------------------------------------------------------
 # YAML
 # ---------------------------------------------------------------------------

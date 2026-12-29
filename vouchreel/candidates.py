@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Iterable
 from urllib.parse import urlparse
 
-from .config import Action, Branding, Card, Project
+from .config import Action, Assertion, Branding, Card, Project
 from .events import Event, read_events
 from .recording import (
     INTERACTION_CLICKED,
@@ -143,6 +143,9 @@ class CandidateStep:
     annotations: list = field(default_factory=list)
     narration: str | None = None
     narration_offset: float = 0
+    # Optional user-authored assertions. Never generated from recorded
+    # interactions or observed browser data; defaults preserve M2.6 behaviour.
+    assertions: list[Assertion] = field(default_factory=list)
 
     def mark_resolved(self) -> None:
         self.status = RESOLVED
@@ -164,6 +167,7 @@ class CandidateStep:
         data = asdict(self)
         data["cues"] = _plain(self.cues)
         data["annotations"] = _plain(self.annotations)
+        data["assertions"] = _plain(self.assertions)
         return data
 
 
@@ -409,7 +413,7 @@ def _step_from_event(event: Event) -> CandidateStep | None:
         return None
     for key in (
         "caption", "chapter", "cues", "annotations", "narration",
-        "narration_offset",
+        "narration_offset", "assertions",
     ):
         if key in data and data[key] is not None:
             setattr(step, key, data[key])
@@ -507,6 +511,7 @@ def to_action(step: CandidateStep) -> Action:
         annotations=step.annotations,
         narration=step.narration,
         narration_offset=step.narration_offset,
+        assertions=step.assertions,
     )
 
 
@@ -546,10 +551,11 @@ def candidate_workflow_to_project(
     ``resolved`` step that is still incomplete (for example a redacted
     navigation URL) is rejected.
 
-    No assertions are generated: recorded interactions carry no
-    expectations, so every action keeps the default empty assertion list.
-    User-authored assertions can be attached to the returned project before
-    serialization, without changing the configuration model.
+    Assertions are never generated: recorded interactions carry no
+    expectations, so steps without user-authored assertions keep the default
+    empty assertion list. Assertions supplied on reviewed candidates are
+    validated by :class:`vouchreel.config.Action` and propagated unchanged in
+    order.
 
     Raises :class:`ValueError` for an empty workflow, invalid Project
     metadata, or any non-executable candidate step.
