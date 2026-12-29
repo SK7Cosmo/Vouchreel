@@ -9,6 +9,7 @@ from vouchreel.browser import (
 )
 from vouchreel.config import Action, Assertion, load_project
 from vouchreel.outcomes import outcomes_from
+from vouchreel.verification import build_verification_report
 
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "workflow.yaml"
@@ -241,6 +242,11 @@ def test_url_assertion_expectation_is_sanitized_in_both_events(tmp_path):
     passed = next(e for e in events if e["kind"] == "assertion_passed")
     assert passed["data"]["assertion"]["kind"] == "url"
     assert passed["data"]["assertion"]["expected"] == expected
+    assert passed["data"]["observed"] == {
+        "field": "url", "available": True, "value": expected,
+        "target_present": None, "source": "assertion_url",
+        "unavailable_reason": None,
+    }
     outcome = next(e for e in events if e["kind"] == "outcome_captured")
     assert outcome["data"]["assertions"][0]["kind"] == "url"
     assert outcome["data"]["assertions"][0]["expected"] == expected
@@ -294,17 +300,29 @@ def test_capture_semantics_are_off_by_default_and_opt_in(tmp_path):
         assertions=[Assertion(kind="text", selector="#total", expected="5")],
     )]
     result = PlaywrightCapture().capture(project, tmp_path)
-    target = next(e for e in result.events if e.kind == "assertion_passed").data["target"]
+    passed = next(e for e in result.events if e.kind == "assertion_passed")
+    target = passed.data["target"]
     # Geometry is always captured; semantics are not.
     assert target["box"] is not None
     assert target["tag"] is None and target["label"] is None
     assert target["text"] is None and target["value"] is None
+    assert passed.data["observed"] == {
+        "field": "text", "available": False, "value": None,
+        "target_present": True, "source": "assertion_target",
+        "unavailable_reason": "capture_semantics_disabled",
+    }
 
     project.capture.semantics = "text"
     result = PlaywrightCapture().capture(project, tmp_path / "with-semantics")
-    target = next(e for e in result.events if e.kind == "assertion_passed").data["target"]
+    passed = next(e for e in result.events if e.kind == "assertion_passed")
+    target = passed.data["target"]
     assert target["tag"] == "b"
     assert target["text"] == "5"
+    assert passed.data["observed"] == {
+        "field": "text", "available": True, "value": "5",
+        "target_present": True, "source": "assertion_target",
+        "unavailable_reason": None,
+    }
 
 
 def test_capture_failure_emits_diagnostics(tmp_path):
@@ -322,6 +340,97 @@ def test_capture_failure_emits_diagnostics(tmp_path):
     assert events[-1]["step"] == 1
     assert not any(event["kind"] == "step_passed" for event in events)
     assert (tmp_path / "failure.png").exists()
+
+
+def test_assertion_events_record_observations_for_every_assertion_kind(tmp_path):
+    html = tmp_path / "observations.html"
+    html.write_text(
+        '<div id="status">Saved</div>'
+        '<div id="old" style="display:none">Old</div>'
+        '<input id="task-title" type="text" value="Approve brief">'
+        '<div id="api-key">sk-live-12345</div>',
+        encoding="utf-8",
+    )
+    project = load_project(EXAMPLE)
+    project.url = html.as_uri()
+    project.capture.semantics = "text"
+    project.capture.max_text = 20
+    project.workflow = [Action(action="wait", pause=0, assertions=[
+        Assertion(kind="visible", selector="#status"),
+        Assertion(kind="hidden", selector="#old"),
+        Assertion(kind="text", selector="#status", expected="Saved"),
+        Assertion(kind="value", selector="#task-title", expected="Approve brief"),
+        Assertion(kind="text", selector="#api-key", expected="live"),
+        Assertion(kind="url", expected=html.as_uri()),
+    ])]
+    result = PlaywrightCapture().capture(project, tmp_path / "out")
+    passed = events_of(result, "assertion_passed")
+    assert len(passed) == 6
+    observed = {event.data["id"]: event.data["observed"] for event in passed}
+    assert observed["step-1-a1"] == {
+        "field": "visible", "available": True, "value": True,
+        "target_present": True, "source": "assertion_target",
+        "unavailable_reason": None,
+    }
+    assert observed["step-1-a2"] == {
+        "field": "visible", "available": True, "value": False,
+        "target_present": True, "source": "assertion_target",
+        "unavailable_reason": None,
+    }
+    assert observed["step-1-a3"] == {
+        "field": "text", "available": True, "value": "Saved",
+        "target_present": True, "source": "assertion_target",
+        "unavailable_reason": None,
+    }
+    assert observed["step-1-a4"] == {
+        "field": "value", "available": True, "value": "Approve brief",
+        "target_present": True, "source": "assertion_target",
+        "unavailable_reason": None,
+    }
+    assert observed["step-1-a5"] == {
+        "field": "text", "available": False, "value": None,
+        "target_present": True, "source": "assertion_target",
+        "unavailable_reason": "sensitive_field",
+    }
+    assert observed["step-1-a6"] == {
+        "field": "url", "available": True, "value": html.as_uri(),
+        "target_present": None, "source": "assertion_url",
+        "unavailable_reason": None,
+    }
+    serialized = json.dumps([event.data for event in result.events])
+    assert "sk-live-12345" not in serialized
+
+    report = build_verification_report(project, result.events)
+    results = report["steps"][0]["assertions"]
+    assert results[0]["actual"] == {"field": "visible", "value": True}
+    assert results[1]["actual"] == {"field": "visible", "value": False}
+    assert results[2]["actual"] == {"field": "text", "value": "Saved"}
+    assert results[3]["actual"] == {"field": "value", "value": "Approve brief"}
+    assert results[4]["actual"] is None
+    assert results[4]["evidence"]["unavailable_reason"] == "sensitive_field"
+    assert results[5]["actual"] == {"field": "url", "value": html.as_uri()}
+    assert report["summary"]["status"] == "PASS"
+    assert "sk-live-12345" not in json.dumps(report)
+
+
+def test_failed_assertion_records_actual_value_with_semantics(tmp_path):
+    project = load_project(EXAMPLE)
+    project.timeout_ms = 1000
+    project.capture.semantics = "text"
+    project.workflow = [Action(action="wait", pause=0, assertions=[
+        Assertion(kind="text", selector="#total", expected="99")])]
+    with pytest.raises(AssertionError):
+        PlaywrightCapture().capture(project, tmp_path)
+    events = [json.loads(line) for line in
+              (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    failed = next(event for event in events if event["kind"] == "assertion_failed")
+    assert failed["data"]["status"] == "failed"
+    assert failed["data"]["reason"] == "expectation_not_met"
+    assert failed["data"]["observed"] == {
+        "field": "text", "available": True, "value": "5",
+        "target_present": True, "source": "assertion_target",
+        "unavailable_reason": None,
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -11,8 +11,8 @@ import pytest
 from pydantic import ValidationError
 
 from vouchreel.browser import (
-    assertion_expected, assertion_payload, capture_metadata, clip_text, describe,
-    descriptor, descriptor_value, sanitize_text, sanitize_url,
+    assertion_expected, assertion_observation, assertion_payload, capture_metadata,
+    clip_text, describe, descriptor, descriptor_value, sanitize_text, sanitize_url,
     sensitive_autocomplete, sensitive_field, snapshot,
 )
 from vouchreel.config import Action, Assertion, CaptureOptions, load_project
@@ -402,6 +402,134 @@ def test_sensitive_fields_do_not_capture_text():
                           raw={"tag": "div", "id": "note", "text": "hello"},
                           semantics="text")
     assert ordinary["text"] == "hello"
+
+
+# ---------------------------------------------------------------------------
+# M2.8 Slice 2: assertion observation structures
+# ---------------------------------------------------------------------------
+
+def test_assertion_observation_visibility_and_target_presence():
+    visible = descriptor("#save", count=1, box=BOX, visible=True)
+    seen = assertion_observation(
+        "visible", target=visible,
+        details={"state": "observed", "sensitive": False})
+    assert seen == {
+        "field": "visible", "available": True, "value": True,
+        "target_present": True, "source": "assertion_target",
+        "unavailable_reason": None,
+    }
+    hidden_target = descriptor("#save", count=1, box=BOX, visible=False)
+    hidden = assertion_observation(
+        "hidden", target=hidden_target,
+        details={"state": "observed", "sensitive": False})
+    assert hidden["field"] == "visible"
+    assert hidden["available"] is True and hidden["value"] is False
+    assert hidden["target_present"] is True
+
+    missing = assertion_observation(
+        "visible", target=descriptor("#missing"),
+        details={"state": "absent", "sensitive": False})
+    assert missing["available"] is False and missing["value"] is None
+    assert missing["target_present"] is False
+    assert missing["unavailable_reason"] == "target_unavailable"
+
+    errored = assertion_observation(
+        "visible", target=descriptor("#missing"),
+        details={"state": "error", "sensitive": False})
+    assert errored["available"] is False and errored["value"] is None
+    assert errored["target_present"] is None
+    assert errored["unavailable_reason"] == "observation_error"
+
+
+def test_assertion_observation_text_respects_semantics_sensitivity_and_limits():
+    raw = {"tag": "p", "id": "note", "text": "  Saved\nnow  ", "value": None,
+           "label": "Status", "role": None, "type": None, "autocomplete": ""}
+    target = descriptor("#note", count=1, box=BOX, visible=True, raw=raw,
+                        semantics="text", max_text=8)
+    seen = assertion_observation(
+        "text", target=target,
+        details={"state": "observed", "sensitive": False}, semantics="text")
+    assert seen["field"] == "text" and seen["available"] is True
+    assert seen["value"] == "Saved no"
+    assert seen["target_present"] is True
+    assert seen["unavailable_reason"] is None
+
+    disabled = assertion_observation(
+        "text", target=target,
+        details={"state": "observed", "sensitive": False}, semantics="labels")
+    assert disabled["available"] is False and disabled["value"] is None
+    assert disabled["unavailable_reason"] == "capture_semantics_disabled"
+
+    secret_raw = {"tag": "div", "id": "api-key", "text": "sk-live-token",
+                  "label": "API key"}
+    secret_target = descriptor("#api-key", count=1, box=BOX, visible=True,
+                               raw=secret_raw, semantics="text")
+    sensitive = assertion_observation(
+        "text", target=secret_target,
+        details={"state": "observed", "sensitive": True}, semantics="text")
+    assert sensitive["available"] is False and sensitive["value"] is None
+    assert sensitive["unavailable_reason"] == "sensitive_field"
+    assert "sk-live-token" not in json.dumps(sensitive)
+
+    hidden_target = descriptor("#note", count=1, box=BOX, visible=False, raw=raw,
+                               semantics="text")
+    hidden = assertion_observation(
+        "text", target=hidden_target,
+        details={"state": "observed", "sensitive": False}, semantics="text")
+    assert hidden["available"] is False and hidden["value"] is None
+    assert hidden["unavailable_reason"] == "target_unavailable"
+
+
+def test_assertion_observation_value_policy_and_url_sanitization():
+    raw = {"tag": "input", "type": "text", "id": "task-title",
+           "value": "Approve brief"}
+    target = descriptor("#task-title", count=1, box=BOX, visible=True, raw=raw,
+                        semantics="labels", max_text=8)
+    seen = assertion_observation(
+        "value", target=target,
+        details={"state": "observed", "sensitive": False}, semantics="labels")
+    assert seen["field"] == "value" and seen["available"] is True
+    assert seen["value"] == "Approve"
+    assert seen["source"] == "assertion_target"
+
+    disabled = assertion_observation(
+        "value", target=descriptor("#task-title", count=1, box=BOX, visible=True),
+        details={"state": "observed", "sensitive": False}, semantics="none")
+    assert disabled["available"] is False and disabled["value"] is None
+    assert disabled["unavailable_reason"] == "capture_semantics_disabled"
+
+    raw_secret = {"tag": "input", "type": "password", "id": "pw",
+                  "value": "hunter2", "label": "Password"}
+    secret_target = descriptor("#pw", count=1, box=BOX, visible=True,
+                               raw=raw_secret, semantics="text")
+    secret = assertion_observation(
+        "value", target=secret_target,
+        details={"state": "observed", "sensitive": True}, semantics="text")
+    assert secret["available"] is False and secret["value"] is None
+    assert secret["unavailable_reason"] == "sensitive_field"
+    assert "hunter2" not in json.dumps(secret)
+
+    url_seen = assertion_observation(
+        "url", url="https://user:secret@example.test/page?token=abc#frag")
+    assert url_seen == {
+        "field": "url", "available": True,
+        "value": "https://example.test/page?<redacted>#<redacted>",
+        "target_present": None, "source": "assertion_url",
+        "unavailable_reason": None,
+    }
+    assert "secret" not in json.dumps(url_seen)
+    assert "token=abc" not in json.dumps(url_seen)
+
+    url_error = assertion_observation("url", url_error=True)
+    assert url_error["available"] is False and url_error["value"] is None
+    assert url_error["unavailable_reason"] == "observation_error"
+
+    skipped = assertion_observation("text", status="not_evaluated")
+    assert skipped == {
+        "field": "text", "available": False, "value": None,
+        "target_present": None, "source": "assertion_target",
+        "unavailable_reason": "not_evaluated",
+    }
 
 
 # ---------------------------------------------------------------------------

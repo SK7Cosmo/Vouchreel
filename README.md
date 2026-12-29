@@ -24,10 +24,13 @@ If script activation is disabled, run commands through `.\.venv\Scripts\python.e
 ```powershell
 vouchreel validate examples/workflow.yaml
 vouchreel explore examples/workflow.yaml --output output/exploration.json
+vouchreel verify examples/workflow.yaml --output output/verification
 vouchreel render examples/workflow.yaml --output output/my-run
 ```
 
 The sample application is a self-contained local HTML workspace with task creation, status changes, filtering and search. No server is needed. Open the generated `output/my-run/walkthrough.mp4` in a media player.
+
+`vouchreel verify` runs the workflow in a browser without recording video, rendering or requiring FFmpeg, continues through later assertions and steps after a definitive assertion failure, and writes `verification-report.json` (plus `events.jsonl`) into an initially empty output directory (default `output/verification`). It stops safely on page/browser loss, failed actions or navigation errors and reports the remaining steps and assertions as `UNVERIFIED`. The report is deterministic for the same project and events; it includes sanitized project/URL identity and a SHA-256 project hash, step and assertion statuses, observations, evidence references, warnings and execution-stop metadata. The command exits `0` only for an overall `PASS`; `FAIL`, `UNVERIFIED`, `NOT_ASSERTED`, `OBSERVED` and setup errors exit nonzero. `render` keeps its existing fail-fast behavior and does not require verification.
 
 The verified 77.20-second DF-06 demonstration is [output/df06-final/walkthrough.mp4](output/df06-final/walkthrough.mp4). The v0.1.0 baseline is preserved at [output/baseline-v0.1.0/walkthrough.mp4](output/baseline-v0.1.0/walkthrough.mp4). See the [execution and validation report](docs/validation.md) for the actual run evidence and the before/after comparison.
 

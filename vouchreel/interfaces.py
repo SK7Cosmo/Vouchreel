@@ -13,8 +13,21 @@ class CaptureResult:
     duration: float
 
 
+@dataclass
+class VerificationResult:
+    """Browser-verification output: events, with no video/render artifacts."""
+
+    events: list[Event]
+    stopped: bool = False
+    duration: float = 0.0
+
+
 class CaptureProvider(Protocol):
     def capture(self, project: Project, directory: Path) -> CaptureResult: ...
+
+
+class VerificationCapture(Protocol):
+    def capture(self, project: Project, directory: Path) -> VerificationResult: ...
 
 
 class Renderer(Protocol):

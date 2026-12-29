@@ -16,7 +16,12 @@ from .candidates import (
     candidate_workflow_to_project,
 )
 from .config import Project, load_project, save_project
-from .interfaces import CaptureProvider, NarrationProvider, Renderer
+from .interfaces import (
+    CaptureProvider,
+    NarrationProvider,
+    Renderer,
+    VerificationCapture,
+)
 from .narration import (
     DEFAULT_NARRATION_DIRECTORY,
     load_narration_provider,
@@ -24,6 +29,7 @@ from .narration import (
 )
 from .recording import RecordingSession
 from .render import FFmpegRenderer, ffmpeg_path, validate_output
+from .verification import build_verification_report, write_verification_report
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
 
@@ -72,6 +78,41 @@ def render_project(
     evidence["visual"] = {**visual["summary"], "warnings": visual["warnings"],
                           "notes": visual["notes"], "report": "visual-report.json"}
     return evidence
+
+
+def verify_project(
+    project: Project | Path,
+    output: Path,
+    capture_provider: VerificationCapture | None = None,
+    *,
+    source=None,
+) -> dict:
+    """Execute a standalone workflow verification without rendering.
+
+    Runs the project in a browser verification pass that continues after
+    definitive assertion failures when the page remains usable, builds the
+    report with the pure builder in :mod:`vouchreel.verification` and writes
+    ``verification-report.json`` into the (initially empty) output directory.
+    No renderer, video output or FFmpeg process is involved.
+    """
+    if isinstance(project, Path):
+        if source is None:
+            source = project
+        project = load_project(project)
+
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    if any(output.iterdir()):
+        raise ValueError(f"Output directory must be empty: {output}")
+
+    if capture_provider is None:
+        capture_provider = PlaywrightCapture(verification=True)
+    result = capture_provider.capture(project, output)
+    report = build_verification_report(
+        project, result.events, source=str(source) if source is not None else None,
+    )
+    write_verification_report(report, output / "verification-report.json")
+    return report
 
 
 def _events_path(path: Path) -> Path:
@@ -209,6 +250,24 @@ def render(project: Path, output: Path = Path("output/demo")):
         typer.echo(json.dumps(evidence, indent=2))
     except Exception as error:
         fail(error)
+
+
+@app.command()
+def verify(
+    project: Path,
+    output: Path = Path("output/verification"),
+) -> None:
+    """Execute workflow verification without rendering and write a report."""
+    try:
+        config = load_project(project)
+        report = verify_project(
+            config, output.resolve(), source=project,
+        )
+    except Exception as error:
+        fail(error)
+    typer.echo(json.dumps(report, indent=2, ensure_ascii=False))
+    if report["summary"]["status"] != "PASS":
+        raise typer.Exit(code=1)
 
 
 @app.command()

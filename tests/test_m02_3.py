@@ -81,6 +81,11 @@ def test_failed_assertion_payload_fields(tmp_path):
     assert data["assertion"]["expected"] == "99"
     assert data["target"]["selector"] == "#total"
     assert data["target"]["present"] is True
+    assert data["observed"] == {
+        "field": "text", "available": False, "value": None,
+        "target_present": True, "source": "assertion_target",
+        "unavailable_reason": "capture_semantics_disabled",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -100,6 +105,11 @@ def test_invalid_selector_is_an_evaluation_error(tmp_path):
     assert error["data"]["id"] == "step-1-a1"
     assert error["data"]["status"] == "error"
     assert error["data"]["reason"] == "invalid_selector"
+    assert error["data"]["observed"] == {
+        "field": "visible", "available": False, "value": None,
+        "target_present": None, "source": "assertion_target",
+        "unavailable_reason": "observation_error",
+    }
     concluded = find(events, "outcome_concluded")[0]["data"]
     assert (concluded["status"], concluded["reason"]) == ("inconclusive", "assertion_error")
     assert concluded["assertions"][0]["status"] == "error"
@@ -132,6 +142,11 @@ def test_assertion_on_missing_selector_is_target_detached(tmp_path):
     error = find(events, "assertion_error")[0]
     assert error["data"]["status"] == "error"
     assert error["data"]["reason"] == "target_detached"
+    assert error["data"]["observed"] == {
+        "field": "visible", "available": False, "value": None,
+        "target_present": False, "source": "assertion_target",
+        "unavailable_reason": "target_unavailable",
+    }
     concluded = find(events, "outcome_concluded")[0]["data"]
     assert (concluded["status"], concluded["reason"]) == ("inconclusive", "assertion_error")
 
@@ -156,6 +171,11 @@ def test_later_assertions_after_early_stop_are_not_evaluated(tmp_path):
     assert [event["data"]["id"] for event in not_evaluated] == ["step-1-a2"]
     assert not_evaluated[0]["data"]["status"] == "not_evaluated"
     assert not_evaluated[0]["data"]["reason"] == "descriptor_unavailable"
+    assert not_evaluated[0]["data"]["observed"] == {
+        "field": "visible", "available": False, "value": None,
+        "target_present": None, "source": "assertion_target",
+        "unavailable_reason": "not_evaluated",
+    }
     concluded = find(events, "outcome_concluded")[0]["data"]
     assert [record["id"] for record in concluded["assertions"]] == [
         "step-1-a1", "step-1-a2"]
