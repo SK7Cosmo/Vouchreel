@@ -6,6 +6,10 @@
 - [Validation](validation.md) — execution and validation evidence for the Relay walkthrough.
 - [Roadmap](roadmap/IMPLEMENTATION_PLAN.md) — product roadmap and continuous implementation history through M2.11.
 
+## Guides
+
+- [Kokoro + sherpa-onnx narration setup](guides/KOKORO_SETUP.md) — optional local neural TTS installation, model layout, approval, diagnostics and troubleshooting.
+
 ## Milestone history
 
 - [M2.5 — Modular Architecture Reconnaissance](milestones/M2_5_ARCHITECTURE_RECONNAISSANCE.md) — architecture baseline and findings before the Vouchreel milestones.

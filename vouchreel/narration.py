@@ -700,7 +700,9 @@ def import_audio(
         _cleanup_staging(run_dir, staging_parent)
 
 
-def _build_approved_provider(tts: Any) -> NarrationProvider:
+def _build_approved_provider(
+    tts: Any, *, project_dir: str | Path | None = None
+) -> NarrationProvider:
     if tts.engine == "sapi":
         try:
             from .tts import SapiTtsError, SapiTtsProvider
@@ -720,6 +722,28 @@ def _build_approved_provider(tts: Any) -> NarrationProvider:
         except Exception as error:
             raise NarrationError(
                 f"cannot initialize approved Windows SAPI5 engine: {error}"
+            ) from error
+    if tts.engine == "sherpa":
+        try:
+            from .tts_sherpa import SherpaKokoroTtsProvider, SherpaTtsError
+        except Exception as error:  # pragma: no cover - defensive import guard
+            raise NarrationError(
+                f"cannot load Kokoro/sherpa-onnx adapter: {error}"
+            ) from error
+        try:
+            return SherpaKokoroTtsProvider(
+                model_dir=tts.model_dir or "",
+                speaker_id=tts.speaker_id if tts.speaker_id is not None else -1,
+                lexicon=list(tts.lexicon or []),
+                project_dir=project_dir,
+            )
+        except SherpaTtsError as error:
+            raise NarrationError(
+                f"approved Kokoro/sherpa-onnx engine is unavailable: {error}"
+            ) from error
+        except Exception as error:
+            raise NarrationError(
+                f"cannot initialize approved Kokoro/sherpa-onnx engine: {error}"
             ) from error
     if tts.engine == "provider":
         if not tts.provider_spec:
@@ -879,7 +903,8 @@ def synthesize_project(project_path: str | Path) -> SynthesizeResult:
         raise NarrationError(
             "approval does not record an explicit TTS engine, voice and "
             "settings for generated segments. Re-run 'vouchreel narration "
-            "approve' with --engine sapi --voice <voice> or "
+            "approve' with --engine sapi --voice <voice>, --engine sherpa "
+            "--model-dir <dir> --speaker-id <id> --lexicon <path>, or "
             "--provider module:attribute."
         )
 
@@ -994,7 +1019,9 @@ def synthesize_project(project_path: str | Path) -> SynthesizeResult:
             pending_generated.append((segment, text_sha256, synthesis_key))
 
         provider = (
-            _build_approved_provider(tts) if pending_generated else None
+            _build_approved_provider(tts, project_dir=project_dir)
+            if pending_generated
+            else None
         )
         for segment, text_sha256, synthesis_key in pending_generated:
             stage_step_dir = run_dir / f"step-{segment.step:02d}"

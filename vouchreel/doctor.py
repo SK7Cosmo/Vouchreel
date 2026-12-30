@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,7 @@ from .config import Branding, Project
 PASS = "PASS"
 WARNING = "WARNING"
 FAIL = "FAIL"
+INFO = "INFO"
 
 SUBTITLE_FILTERS = ("ass", "subtitles")
 REQUIRED_FILTERS = ("zoompan",)
@@ -449,13 +451,241 @@ def font_diagnostic(project: Project) -> Diagnostic:
     )
 
 
+SHERPA_DIAGNOSTIC_NAME = "Optional Kokoro (sherpa-onnx) TTS"
+
+
+def _tts_context(needs_tts: bool) -> str:
+    return (
+        "Required for the current generated-narration workflow."
+        if needs_tts
+        else "Not required for projects that use uploaded audio or no managed narration."
+    )
+
+
+def _sherpa_dependency_available() -> bool:
+    """Check for the optional runtime without importing its native libraries."""
+    try:
+        return importlib.util.find_spec("sherpa_onnx") is not None
+    except (ImportError, ValueError, AttributeError):
+        return False
+
+
+def _sherpa_tts_diagnostics(
+    project_path: str | Path,
+    tts,
+    *,
+    needs_tts: bool,
+) -> list[Diagnostic]:
+    """Check configured Kokoro/sherpa-onnx assets without loading the engine."""
+    from .tts_sherpa import (
+        SHERPA_INSTALL_HINT,
+        SherpaTtsError,
+        _MODEL_FILENAMES,
+        _REQUIRED_FILES,
+        _is_readable_file,
+        _resolve_lexicon_path,
+        _resolve_project_relative,
+    )
+
+    context = _tts_context(needs_tts)
+    diagnostics: list[Diagnostic] = []
+
+    if _sherpa_dependency_available():
+        diagnostics.append(Diagnostic(
+            PASS,
+            SHERPA_DIAGNOSTIC_NAME,
+            "Kokoro/sherpa-onnx dependency is installed (sherpa_onnx module "
+            "found). Runtime and model compatibility are not verified by "
+            f"doctor; {context[0].lower() + context[1:]}",
+        ))
+    else:
+        diagnostics.append(Diagnostic(
+            WARNING,
+            SHERPA_DIAGNOSTIC_NAME,
+            "Kokoro/sherpa-onnx TTS is configured but the optional sherpa-onnx "
+            f"dependency is not installed. {context}",
+            SHERPA_INSTALL_HINT,
+        ))
+
+    project_dir = Path(project_path).resolve().parent
+    raw_model_dir = getattr(tts, "model_dir", None)
+    resolved_model_dir: Path | None = None
+
+    if not raw_model_dir:
+        diagnostics.append(Diagnostic(
+            WARNING,
+            SHERPA_DIAGNOSTIC_NAME,
+            "Kokoro model directory is not configured.",
+            "Re-approve the narration with --engine sherpa --model-dir <path> "
+            "pointing to an extracted Kokoro model directory. No model is "
+            "downloaded automatically.",
+        ))
+    else:
+        resolved_model_dir = _resolve_project_relative(project_dir, raw_model_dir)
+        if not resolved_model_dir.exists():
+            diagnostics.append(Diagnostic(
+                WARNING,
+                SHERPA_DIAGNOSTIC_NAME,
+                f"Kokoro model directory not found: {resolved_model_dir}.",
+                "Extract a compatible Kokoro model archive manually (for "
+                "example kokoro-int8-multi-lang-v1_1) and update the approved "
+                "model directory with --model-dir <path>. No model is "
+                "downloaded automatically.",
+            ))
+            resolved_model_dir = None
+        elif not resolved_model_dir.is_dir():
+            diagnostics.append(Diagnostic(
+                WARNING,
+                SHERPA_DIAGNOSTIC_NAME,
+                f"Kokoro model path is not a directory: {resolved_model_dir}.",
+                "Point --model-dir at the extracted Kokoro model directory.",
+            ))
+            resolved_model_dir = None
+        elif not os.access(resolved_model_dir, os.R_OK):
+            diagnostics.append(Diagnostic(
+                WARNING,
+                SHERPA_DIAGNOSTIC_NAME,
+                f"Kokoro model directory is not readable: {resolved_model_dir}.",
+                "Check filesystem permissions for the model directory, or "
+                "move it to a location readable by the current user.",
+            ))
+            resolved_model_dir = None
+        else:
+            diagnostics.append(Diagnostic(
+                PASS,
+                SHERPA_DIAGNOSTIC_NAME,
+                f"Kokoro model directory is accessible: {resolved_model_dir}.",
+            ))
+
+    if resolved_model_dir is not None:
+        model_candidates = [
+            resolved_model_dir / name
+            for name in _MODEL_FILENAMES
+            if (resolved_model_dir / name).exists()
+        ]
+        model_problems: list[str] = []
+        model_file: Path | None = None
+        if not model_candidates:
+            model_problems.append(
+                f"missing an ONNX model file (expected {' or '.join(_MODEL_FILENAMES)})"
+            )
+        elif len(model_candidates) > 1:
+            names = ", ".join(path.name for path in model_candidates)
+            model_problems.append(
+                f"contains multiple ONNX model files ({names}); keep exactly one"
+            )
+        else:
+            model_file = model_candidates[0]
+            if not _is_readable_file(model_file):
+                model_problems.append(
+                    f"model file is empty or unreadable: {model_file}"
+                )
+        for name in _REQUIRED_FILES:
+            path = resolved_model_dir / name
+            if not _is_readable_file(path):
+                state = "missing" if not path.exists() else "empty or unreadable"
+                model_problems.append(f"{name} is {state}")
+
+        if model_problems:
+            diagnostics.append(Diagnostic(
+                WARNING,
+                SHERPA_DIAGNOSTIC_NAME,
+                "Kokoro model assets are incomplete in "
+                f"{resolved_model_dir}: " + "; ".join(model_problems) + ".",
+                "Extract a complete Kokoro model archive into the configured "
+                "model directory (expected one ONNX model plus voices.bin and "
+                "tokens.txt), or update --model-dir. No model is downloaded "
+                "automatically.",
+            ))
+        else:
+            diagnostics.append(Diagnostic(
+                PASS,
+                SHERPA_DIAGNOSTIC_NAME,
+                "Kokoro model assets are present: "
+                f"{model_file.name}, {', '.join(_REQUIRED_FILES)} in "
+                f"{resolved_model_dir}. File contents were not loaded or "
+                "executed by doctor.",
+            ))
+
+    raw_lexicon = getattr(tts, "lexicon", None)
+    if not raw_lexicon:
+        diagnostics.append(Diagnostic(
+            WARNING,
+            SHERPA_DIAGNOSTIC_NAME,
+            "No Kokoro lexicon file is configured.",
+            "Re-approve the narration with --lexicon <path> for at least one "
+            "readable lexicon file (relative to the model directory or "
+            "absolute). sherpa-onnx Kokoro requires a lexicon for text input.",
+        ))
+    elif resolved_model_dir is None:
+        diagnostics.append(Diagnostic(
+            WARNING,
+            SHERPA_DIAGNOSTIC_NAME,
+            "Configured Kokoro lexicon file(s) could not be checked because "
+            "the model directory is unavailable.",
+            "Fix the model directory configuration and rerun doctor.",
+        ))
+    else:
+        lexicon_problems: list[str] = []
+        lexicon_files: list[Path] = []
+        for entry in raw_lexicon:
+            try:
+                path = _resolve_lexicon_path(resolved_model_dir, entry)
+            except SherpaTtsError as error:
+                lexicon_problems.append(str(error))
+                continue
+            if not _is_readable_file(path):
+                state = "not found" if not path.exists() else "empty or unreadable"
+                lexicon_problems.append(f"{entry} ({state}: {path})")
+            else:
+                lexicon_files.append(path)
+        if lexicon_problems:
+            diagnostics.append(Diagnostic(
+                WARNING,
+                SHERPA_DIAGNOSTIC_NAME,
+                "Kokoro lexicon configuration is incomplete: "
+                + "; ".join(lexicon_problems) + ".",
+                "Provide readable lexicon file(s) inside the model directory "
+                "(or absolute paths) with --lexicon <path>. Relative lexicon "
+                "paths must stay inside the model directory.",
+            ))
+        else:
+            names = ", ".join(path.name for path in lexicon_files)
+            diagnostics.append(Diagnostic(
+                PASS,
+                SHERPA_DIAGNOSTIC_NAME,
+                f"Kokoro lexicon file(s) are readable: {names}.",
+            ))
+
+    speaker_id = getattr(tts, "speaker_id", None)
+    if speaker_id is None or isinstance(speaker_id, bool) or not isinstance(speaker_id, int) or speaker_id < 0:
+        diagnostics.append(Diagnostic(
+            WARNING,
+            SHERPA_DIAGNOSTIC_NAME,
+            "No valid Kokoro speaker ID is configured.",
+            "Re-approve the narration with --speaker-id <id> using a "
+            "non-negative integer speaker ID for the selected Kokoro model. "
+            "No fallback voice is used.",
+        ))
+    else:
+        diagnostics.append(Diagnostic(
+            PASS,
+            SHERPA_DIAGNOSTIC_NAME,
+            f"Kokoro speaker ID is configured: {speaker_id}. Speaker range "
+            "compatibility is checked only when the engine is loaded.",
+        ))
+
+    return diagnostics
+
+
 def tts_diagnostics(project_path: str | Path | None = None) -> list[Diagnostic]:
-    """Report optional Windows SAPI5 TTS readiness as warnings/pass only.
+    """Report optional narration engine readiness as warnings/pass only.
 
     This check never emits ``FAIL``: local TTS is optional, and projects that
     do not use managed narration must continue to pass ``doctor`` without it.
     """
     configured_voice: str | None = None
+    sherpa_tts = None
     needs_tts = False
     if project_path is not None:
         try:
@@ -479,11 +709,19 @@ def tts_diagnostics(project_path: str | Path | None = None) -> list[Diagnostic]:
                     if approval.tts is not None and approval.tts.engine == "sapi":
                         configured_voice = approval.tts.voice
                         needs_tts = True
+                    elif approval.tts is not None and approval.tts.engine == "sherpa":
+                        sherpa_tts = approval.tts
+                        needs_tts = True
                 except Exception:
                     pass
         except Exception:
             # Doctor must never turn a broken optional sidecar into a TTS failure.
             pass
+
+    if sherpa_tts is not None and project_path is not None:
+        return _sherpa_tts_diagnostics(
+            project_path, sherpa_tts, needs_tts=needs_tts
+        )
 
     context = (
         "Required for the current generated-narration workflow."
@@ -554,6 +792,43 @@ def tts_diagnostics(project_path: str | Path | None = None) -> list[Diagnostic]:
             PASS,
             "Optional SAPI5 TTS",
             f"Windows SAPI5 TTS ready ({len(voices)} voice(s): {available}). {context}",
+        )
+    ]
+
+
+def optional_engine_diagnostics(
+    project_path: str | Path | None = None,
+) -> list[Diagnostic]:
+    """Describe optional narration engines when the default SAPI engine is used.
+
+    This is informational only: it is never an installation failure and does
+    not import or probe the optional sherpa runtime.
+    """
+    engine: str | None = None
+    if project_path is not None:
+        try:
+            from .narration_script import approval_path, load_approval
+
+            approval_file = approval_path(project_path)
+            if approval_file.is_file():
+                approval = load_approval(approval_file)
+                if approval.tts is not None:
+                    engine = approval.tts.engine
+        except Exception:
+            pass
+    if engine not in (None, "sapi"):
+        return []
+    return [
+        Diagnostic(
+            INFO,
+            "Optional engine: Kokoro + sherpa-onnx",
+            "Not configured.\n"
+            "         To enable neural narration:\n"
+            '         1. Install: pip install "vouchreel[tts-sherpa]"\n'
+            "         2. Obtain a compatible Kokoro model.\n"
+            "         3. Configure model directory, lexicon and speaker ID.\n"
+            "\n"
+            "         See: Kokoro setup guide.",
         )
     ]
 

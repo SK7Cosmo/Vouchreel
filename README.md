@@ -26,6 +26,18 @@ python -m pip install .\vouchreel-0.2.0-py3-none-any.whl "imageio-ffmpeg>=0.5"
 
 From a source checkout, `python -m pip install -e ".[ffmpeg]"` installs the same optional fallback. If script activation is disabled, run commands through `.\.venv\Scripts\python.exe -m vouchreel` instead.
 
+### Optional neural narration (Kokoro + sherpa-onnx)
+
+The standard installation includes Windows SAPI5 narration support. You can add the optional local neural TTS engine later without reinstalling the base application:
+
+```powershell
+python -m pip install "vouchreel[tts-sherpa]"
+```
+
+This installs the `sherpa-onnx` runtime only; it does not install Kokoro model files. Kokoro requires user-managed local model assets and explicit speaker and lexicon configuration. It uses no cloud service or API key, and it is never selected automatically in place of SAPI5. See the [Kokoro + sherpa-onnx setup guide](docs/guides/KOKORO_SETUP.md) for model layout, approval commands, diagnostics and troubleshooting.
+
+From a source checkout, `python -m pip install -e ".[tts-sherpa]"` installs the same optional extra.
+
 ### Browser setup
 
 The bundled example and the `vouchreel init` starter use locally installed Google Chrome (`browser_channel: chrome`). Install Google Chrome and Playwright's recording FFmpeg component:
@@ -89,8 +101,31 @@ The sample application is a self-contained local HTML workspace with task creati
 - FFmpeg discovery (explicit environment override, `PATH`, or optional `imageio-ffmpeg`), version, exact executable path, required filters (`zoompan`, `ass`/`subtitles`) and encoders (`libx264`, `aac`).
 - A real browser launch and clean close, reporting whether Playwright-managed Chromium or a configured channel such as Chrome is used.
 - The configured or default caption font family/file, its Pillow resolution and any fallback.
+- Optional narration readiness when narration sidecars are present: SAPI5 voices or configured Kokoro + sherpa-onnx dependency, model directory, model files, lexicon files and speaker ID. Doctor never imports or loads `sherpa-onnx`; it checks dependency availability and local files only. For default SAPI projects it also prints an informational notice about the optional Kokoro + sherpa-onnx engine.
 
-Warnings for optional items, such as an unavailable `imageio-ffmpeg` fallback or a font fallback, do not fail the command. `doctor` exits `0` when required prerequisites pass and nonzero when a required prerequisite fails. `--project` checks that project's `browser_channel` and `branding`; without `--project`, it checks the default Chrome channel and Arial font. `doctor` reports problems but never downloads or installs anything.
+Warnings for optional items, such as an unavailable `imageio-ffmpeg` fallback, a font fallback, or incomplete optional narration assets, do not fail the command. `doctor` exits `0` when required prerequisites pass and nonzero when a required prerequisite fails. `--project` checks that project's `browser_channel` and `branding`; without `--project`, it checks the default Chrome channel and Arial font. `doctor` reports problems but never downloads or installs anything.
+
+### Narration engines
+
+Assisted narration uses an explicit engine recorded in the hash-bound approval:
+
+- **SAPI5 (`sapi`)** — the default on Windows; uses installed Windows voices and requires no model assets.
+- **Kokoro + sherpa-onnx (`sherpa`)** — optional local neural synthesis; requires the `vouchreel[tts-sherpa]` extra plus user-managed local model files, an explicit numeric speaker ID and lexicon file(s). No models are downloaded and no cloud service or API key is used.
+- **Provider (`provider`)** — explicit third-party `NarrationProvider` escape hatch described below.
+
+Approval and synthesis examples:
+
+```powershell
+# Default Windows SAPI5 engine
+vouchreel narration approve my-example\workflow.yaml --engine sapi --voice "Microsoft Zira Desktop"
+vouchreel narration synthesize my-example\workflow.yaml
+
+# Optional Kokoro + sherpa-onnx engine (files are user-supplied)
+vouchreel narration approve my-example\workflow.yaml --engine sherpa --model-dir models/kokoro-int8-multi-lang-v1_1 --speaker-id 3 --lexicon lexicon-us-en.txt
+vouchreel narration synthesize my-example\workflow.yaml
+```
+
+Missing or invalid sherpa configuration fails clearly and never falls back to SAPI5. See the [Kokoro setup guide](docs/guides/KOKORO_SETUP.md) for installing the extra, obtaining and organising compatible model files, speaker/lexicon configuration and troubleshooting.
 
 ### Explicit provider overrides
 
@@ -168,6 +203,7 @@ Use feature benefit copy for captions. Allow enough reading time, and select the
 - **Font warning:** install the configured font family, or set `branding.font_file` to a readable `.ttf` file; remove an invalid `font_file` to use the default Arial family on Windows. Warnings do not block rendering, but text may use fallback metrics or a substituted font.
 - **Example destination already exists:** `vouchreel example` never overwrites existing files; pass a new `--destination`. Keep the exported files together because the example's URL and `branding.yaml` paths are relative to `workflow.yaml`.
 - **PowerShell will not activate the environment:** run commands through `.\.venv\Scripts\python.exe -m vouchreel` instead.
+- **Kokoro + sherpa narration is unavailable or incomplete:** run `vouchreel doctor --project <workflow.yaml>`. Install the optional dependency with `python -m pip install "vouchreel[tts-sherpa]"`, and verify the user-supplied model directory contains one ONNX model, `voices.bin`, `tokens.txt` and readable lexicon file(s). See the [Kokoro setup guide](docs/guides/KOKORO_SETUP.md).
 
 ## Tests
 

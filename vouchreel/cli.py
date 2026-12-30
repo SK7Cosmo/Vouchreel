@@ -410,7 +410,13 @@ def verify(
 def doctor(project: Path | None = None):
     """Check local FFmpeg, browser, font and optional TTS prerequisites."""
     from .config import Action, Card, Project, load_project
-    from .doctor import FAIL, format_diagnostic, run_checks, tts_diagnostics
+    from .doctor import (
+        FAIL,
+        format_diagnostic,
+        optional_engine_diagnostics,
+        run_checks,
+        tts_diagnostics,
+    )
 
     try:
         config = load_project(project) if project else Project(
@@ -423,6 +429,7 @@ def doctor(project: Path | None = None):
     try:
         diagnostics = run_checks(config)
         diagnostics.extend(tts_diagnostics(project))
+        diagnostics.extend(optional_engine_diagnostics(project))
     except Exception as error:
         fail(error)
     for diagnostic in diagnostics:
@@ -744,12 +751,27 @@ def _parse_option_value(raw: str):
     return value
 
 
+def _parse_cli_lexicon(lexicon: list[str] | None) -> list[str]:
+    parsed: list[str] = []
+    for item in lexicon or []:
+        for part in item.split(","):
+            value = part.strip()
+            if not value:
+                raise ValueError("--lexicon path must not be empty")
+            parsed.append(value)
+    return parsed
+
+
 def _parse_cli_tts(
     *,
     engine: str | None,
     provider: str | None,
     voice: str | None,
+    model_dir: str | None = None,
+    speaker_id: int | None = None,
+    lexicon: list[str] | None = None,
     options: list[str] | None,
+    project_dir: Path | None = None,
 ):
     parsed_options: dict[str, object] = {}
     for item in options or []:
@@ -762,9 +784,17 @@ def _parse_cli_tts(
         if key in parsed_options:
             raise ValueError(f"duplicate --option key: {key}")
         parsed_options[key] = _parse_option_value(raw)
+    parsed_lexicon = _parse_cli_lexicon(lexicon)
+    has_sherpa_options = (
+        model_dir is not None or speaker_id is not None or bool(parsed_lexicon)
+    )
     if engine is None:
         if provider is not None:
             engine = "provider"
+        elif has_sherpa_options:
+            raise ValueError(
+                "--model-dir, --speaker-id and --lexicon require --engine sherpa"
+            )
         elif voice is not None or parsed_options:
             raise ValueError(
                 "--voice and --option require --engine sapi or --provider module:attribute"
@@ -775,9 +805,40 @@ def _parse_cli_tts(
     if engine == "sapi":
         if provider is not None:
             raise ValueError("--provider cannot be combined with --engine sapi")
+        if has_sherpa_options:
+            raise ValueError(
+                "--model-dir, --speaker-id and --lexicon are only valid with "
+                "--engine sherpa"
+            )
         if not voice:
             raise ValueError(
                 "--engine sapi requires --voice <installed Windows SAPI5 voice>"
+            )
+        provider_spec = None
+    elif engine == "sherpa":
+        if provider is not None:
+            raise ValueError("--provider cannot be combined with --engine sherpa")
+        if voice is not None:
+            raise ValueError(
+                "--voice is for --engine sapi; use --speaker-id for --engine sherpa"
+            )
+        if parsed_options:
+            raise ValueError(
+                "--engine sherpa does not accept --option in this release; "
+                "use --model-dir, --speaker-id and --lexicon"
+            )
+        if not model_dir or not model_dir.strip():
+            raise ValueError(
+                "--engine sherpa requires --model-dir <Kokoro model directory>"
+            )
+        if speaker_id is None:
+            raise ValueError(
+                "--engine sherpa requires --speaker-id <numeric speaker ID>"
+            )
+        if not parsed_lexicon:
+            raise ValueError(
+                "--engine sherpa requires at least one --lexicon <path> "
+                "(repeat or comma-separate for multiple files)"
             )
         provider_spec = None
     elif engine == "provider":
@@ -785,17 +846,27 @@ def _parse_cli_tts(
             raise ValueError(
                 "--engine provider requires --provider module:attribute"
             )
+        if has_sherpa_options:
+            raise ValueError(
+                "--model-dir, --speaker-id and --lexicon are only valid with "
+                "--engine sherpa"
+            )
         provider_spec = provider
     else:
         raise ValueError(
-            f"unsupported TTS engine {engine!r}; supported engines: sapi, provider"
+            f"unsupported TTS engine {engine!r}; supported engines: "
+            "sapi, sherpa, provider"
         )
     try:
         return create_tts_config(
             engine=engine,
             provider_spec=provider_spec,
             voice=voice,
+            model_dir=model_dir if engine == "sherpa" else None,
+            speaker_id=speaker_id if engine == "sherpa" else None,
+            lexicon=parsed_lexicon if engine == "sherpa" else None,
             options=parsed_options,
+            project_dir=project_dir,
         )
     except Exception as error:
         raise ValueError(f"invalid TTS settings: {error}") from error
@@ -809,9 +880,10 @@ def narration_approve(
         typer.Option(
             "--engine",
             help=(
-                "Explicit TTS engine to approve: 'sapi' (optional Windows SAPI5) "
-                "or 'provider' with --provider. Omit only for uploaded-audio-only "
-                "or legacy approval compatibility."
+                "Explicit TTS engine to approve: 'sapi' (Windows built-in speech "
+                "synthesis; default), 'sherpa' (optional local neural TTS using "
+                "Kokoro + sherpa-onnx), or 'provider' with --provider. Omit only "
+                "for uploaded-audio-only or legacy approval compatibility."
             ),
         ),
     ] = None,
@@ -829,21 +901,62 @@ def narration_approve(
             help="Explicit voice identity (required for --engine sapi).",
         ),
     ] = None,
+    model_dir: Annotated[
+        str | None,
+        typer.Option(
+            "--model-dir",
+            help=(
+                "User-supplied Kokoro model directory (required for --engine "
+                "sherpa; relative paths resolve from the project directory). "
+                "Model files are never downloaded automatically."
+            ),
+        ),
+    ] = None,
+    speaker_id: Annotated[
+        int | None,
+        typer.Option(
+            "--speaker-id",
+            help=(
+                "Explicit numeric Kokoro speaker ID (required for --engine "
+                "sherpa)."
+            ),
+        ),
+    ] = None,
+    lexicon: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--lexicon",
+            help=(
+                "Explicit lexicon file path for --engine sherpa; repeat or "
+                "comma-separate for multiple files. Relative paths resolve "
+                "inside --model-dir."
+            ),
+        ),
+    ] = None,
     options: Annotated[
         list[str] | None,
         typer.Option(
             "--option",
             help=(
                 "Repeatable key=value synthesis option recorded in approval "
-                "(for example --option rate=170 --option volume=1.0)."
+                "(for sapi/provider, for example --option rate=170 "
+                "--option volume=1.0)."
             ),
         ),
     ] = None,
 ) -> None:
     """Validate the complete script and write hash-bound approval.json."""
     try:
+        project_dir = Path(project).resolve().parent
         tts = _parse_cli_tts(
-            engine=engine, provider=provider, voice=voice, options=options
+            engine=engine,
+            provider=provider,
+            voice=voice,
+            model_dir=model_dir,
+            speaker_id=speaker_id,
+            lexicon=lexicon,
+            options=options,
+            project_dir=project_dir,
         )
         approval = approve_script(project, tts=tts)
     except Exception as error:
@@ -856,7 +969,14 @@ def narration_approve(
         if approval.tts.provider_spec:
             engine_label += f" ({approval.tts.provider_spec})"
         typer.echo(f"TTS: engine={engine_label}")
-        typer.echo(f"Voice: {approval.tts.voice or '<provider default>'}")
+        if approval.tts.engine == "sherpa":
+            typer.echo(f"Speaker ID: {approval.tts.speaker_id}")
+            typer.echo(f"Model directory: {approval.tts.model_dir}")
+            typer.echo(
+                "Lexicon: " + ", ".join(approval.tts.lexicon or [])
+            )
+        else:
+            typer.echo(f"Voice: {approval.tts.voice or '<provider default>'}")
         if approval.tts.options:
             typer.echo(
                 "Options: "
@@ -939,7 +1059,19 @@ def narration_synthesize(
         f"reused-cache={result.reused_cache}"
     )
     typer.echo(f"Engine: {result.engine or 'none (uploaded audio only)'}")
-    typer.echo(f"Voice: {result.voice or 'none'}")
+    if result.engine == "sherpa":
+        speaker_id = None
+        try:
+            from .narration_script import approval_path, load_approval
+
+            approval = load_approval(approval_path(project))
+            if approval.tts is not None and approval.tts.engine == "sherpa":
+                speaker_id = approval.tts.speaker_id
+        except Exception:
+            pass
+        typer.echo(f"Speaker ID: {speaker_id if speaker_id is not None else 'none'}")
+    else:
+        typer.echo(f"Voice: {result.voice or 'none'}")
     for entry in result.segments:
         typer.echo(
             f"Step {entry['step']} [{entry['segment_id']}] "

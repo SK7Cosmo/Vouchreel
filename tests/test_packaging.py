@@ -57,6 +57,7 @@ def test_console_entry_points_and_dependencies_retained():
     project = _pyproject()["project"]
     assert project["scripts"] == {
         "vouchreel": "vouchreel.cli:app",
+        "vouchreel-gui": "vouchreel.app.__main__:main",
         "demoforge": "vouchreel.cli:app",
     }
     assert project["dependencies"] == [
@@ -69,23 +70,113 @@ def test_console_entry_points_and_dependencies_retained():
     assert project["optional-dependencies"] == {
         "ffmpeg": ["imageio-ffmpeg>=0.5"],
         "tts-sapi": ["pyttsx3>=2.99,<3"],
+        "tts-sherpa": ["sherpa-onnx>=2.0.4,<3"],
+        "gui": ["pywebview>=5"],
         "test": ["pytest>=8"],
     }
+
+
+def test_sherpa_extra_is_optional_and_not_a_base_dependency():
+    project = _pyproject()["project"]
+    assert project["optional-dependencies"]["tts-sherpa"] == [
+        "sherpa-onnx>=2.0.4,<3"
+    ]
+    assert all(
+        "sherpa" not in dependency.lower()
+        for dependency in project["dependencies"]
+    )
+
+
+_FORBIDDEN_MODEL_SUFFIXES = (
+    ".onnx",
+    ".bin",
+    ".fst",
+    ".pb",
+    ".pt",
+    ".pth",
+    ".safetensors",
+    ".gguf",
+    ".tar",
+    ".bz2",
+    ".tgz",
+    ".zip",
+)
+_FORBIDDEN_MODEL_NAMES = frozenset({"tokens.txt"})
+
+
+def _is_model_asset(path: Path) -> bool:
+    name = path.name.lower()
+    return (
+        name in _FORBIDDEN_MODEL_NAMES
+        or name.startswith("lexicon-")
+        or name == "voices"
+        or any(name.endswith(suffix) for suffix in _FORBIDDEN_MODEL_SUFFIXES)
+    )
+
+
+def test_model_assets_are_not_packaged_in_wheel_or_sdist_sources():
+    setuptools = _pyproject()["tool"]["setuptools"]
+    mapping = setuptools["package-dir"]
+    package_data = setuptools["package-data"]
+
+    for source_dir in mapping.values():
+        package_root = ROOT / source_dir
+        assert package_root.is_dir()
+        for path in package_root.rglob("*"):
+            if path.is_file():
+                assert not _is_model_asset(path), (
+                    f"TTS model asset must not be packaged: {path.relative_to(ROOT)}"
+                )
+
+    forbidden_pattern_tokens = (
+        "onnx",
+        "voices",
+        "lexicon",
+        "tokens",
+        ".bin",
+        ".fst",
+        ".tar",
+        ".bz2",
+        ".zip",
+    )
+    for package, patterns in package_data.items():
+        source_root = ROOT / mapping[package]
+        for pattern in patterns:
+            lowered = pattern.lower()
+            assert not any(token in lowered for token in forbidden_pattern_tokens), (
+                f"package-data must not include model assets: {package} {pattern!r}"
+            )
+            for path in source_root.glob(pattern):
+                assert not _is_model_asset(path), (
+                    f"package-data must not include model asset: "
+                    f"{path.relative_to(ROOT)}"
+                )
+
+    manifest = ROOT / "MANIFEST.in"
+    if manifest.is_file():
+        manifest_text = manifest.read_text(encoding="utf-8").lower()
+        for token in forbidden_pattern_tokens:
+            assert token not in manifest_text, (
+                f"MANIFEST.in must not include model assets: {token!r}"
+            )
 
 
 def test_example_packaging_mapping_uses_canonical_source():
     setuptools = _pyproject()["tool"]["setuptools"]
     assert setuptools["packages"] == [
         "vouchreel",
+        "vouchreel.app",
         "vouchreel.examples",
         "vouchreel.examples.sample",
     ]
     assert setuptools["package-dir"] == {
         "vouchreel": "vouchreel",
+        "vouchreel.app": "vouchreel/app",
         "vouchreel.examples": "examples",
         "vouchreel.examples.sample": "examples/sample",
     }
     assert setuptools["package-data"] == {
+        "vouchreel.app": ["static/*", "static/assets/*"],
         "vouchreel.examples": ["*.yaml"],
         "vouchreel.examples.sample": ["*.html"],
     }
@@ -98,7 +189,7 @@ def test_packaged_example_matches_source_without_drift():
     package_data = setuptools["package-data"]
     packaged = {}
     for package, source_dir in mapping.items():
-        if package == "vouchreel":
+        if package in {"vouchreel", "vouchreel.app"}:
             continue
         for pattern in package_data[package]:
             for path in (ROOT / source_dir).glob(pattern):

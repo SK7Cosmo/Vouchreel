@@ -179,28 +179,43 @@ def tts_settings_sha256(
     provider_spec: str | None,
     voice: str | None,
     options: dict[str, Any] | None,
+    model_dir: str | None = None,
+    speaker_id: int | None = None,
+    lexicon: list[str] | None = None,
 ) -> str:
-    """Return the canonical digest of speech-affecting TTS settings."""
-    return _sha256_json(
-        {
-            "engine": engine,
-            "provider_spec": provider_spec,
-            "voice": voice,
-            "options": _normalised_tts_options(options),
-        }
-    )
+    """Return the canonical digest of speech-affecting TTS settings.
+
+    The optional sherpa fields are omitted from the canonical payload when
+    unset, preserving existing SAPI/provider digests and approvals.
+    """
+    payload: dict[str, Any] = {
+        "engine": engine,
+        "provider_spec": provider_spec,
+        "voice": voice,
+        "options": _normalised_tts_options(options),
+    }
+    if model_dir is not None:
+        payload["model_dir"] = model_dir
+    if speaker_id is not None:
+        payload["speaker_id"] = speaker_id
+    if lexicon is not None:
+        payload["lexicon"] = list(lexicon)
+    return _sha256_json(payload)
 
 
 class TtsConfig(_StrictModel):
     """Explicit synthesis configuration bound into approval and cache keys."""
 
-    engine: Literal["sapi", "provider"]
+    engine: Literal["sapi", "sherpa", "provider"]
     provider_spec: str | None = None
     voice: str | None = None
+    model_dir: str | None = None
+    speaker_id: int | None = None
+    lexicon: list[str] | None = None
     options: dict[str, Any] = Field(default_factory=dict)
     settings_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
-    @field_validator("provider_spec", "voice")
+    @field_validator("provider_spec", "voice", "model_dir")
     @classmethod
     def validate_optional_text(cls, value: str | None, info):
         if value is None:
@@ -210,6 +225,29 @@ class TtsConfig(_StrictModel):
             raise ValueError(f"{info.field_name} must not be empty when provided")
         return value
 
+    @field_validator("speaker_id")
+    @classmethod
+    def validate_speaker_id(cls, value: int | None):
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError("speaker_id must be a non-negative integer")
+        return value
+
+    @field_validator("lexicon")
+    @classmethod
+    def validate_lexicon(cls, value: list[str] | None):
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        for item in value:
+            if not isinstance(item, str) or not item.strip():
+                raise ValueError("lexicon paths must be non-empty strings")
+            cleaned.append(item.strip())
+        if not cleaned:
+            raise ValueError("lexicon must not be empty when provided")
+        return cleaned
+
     @field_validator("options")
     @classmethod
     def validate_options(cls, value: dict[str, Any]):
@@ -217,9 +255,18 @@ class TtsConfig(_StrictModel):
 
     @model_validator(mode="after")
     def validate_configuration(self):
+        sherpa_fields = (
+            self.model_dir,
+            self.speaker_id,
+            self.lexicon,
+        )
         if self.engine == "sapi":
             if self.provider_spec is not None:
                 raise ValueError("sapi TTS must not include a provider specification")
+            if any(field is not None for field in sherpa_fields):
+                raise ValueError(
+                    "sapi TTS must not include sherpa model, speaker or lexicon settings"
+                )
             if not self.voice:
                 raise ValueError("sapi TTS requires an explicit voice identity")
             from .tts import SapiTtsError, validate_sapi_options
@@ -228,19 +275,51 @@ class TtsConfig(_StrictModel):
                 validate_sapi_options(self.options)
             except SapiTtsError as error:
                 raise ValueError(str(error)) from error
+        elif self.engine == "sherpa":
+            if self.provider_spec is not None:
+                raise ValueError(
+                    "sherpa TTS must not include a provider specification"
+                )
+            if self.voice is not None:
+                raise ValueError(
+                    "sherpa TTS uses --speaker-id, not --voice"
+                )
+            if self.options:
+                raise ValueError(
+                    "sherpa TTS does not accept --option settings; "
+                    "use --model-dir, --speaker-id and --lexicon"
+                )
+            from .tts_sherpa import SherpaTtsError, validate_sherpa_settings
+
+            try:
+                validate_sherpa_settings(
+                    model_dir=self.model_dir,
+                    speaker_id=self.speaker_id,
+                    lexicon=self.lexicon,
+                )
+            except SherpaTtsError as error:
+                raise ValueError(str(error)) from error
         elif self.engine == "provider":
             if not self.provider_spec:
                 raise ValueError("provider TTS requires provider_spec")
+            if any(field is not None for field in sherpa_fields):
+                raise ValueError(
+                    "provider TTS must not include sherpa model, speaker or "
+                    "lexicon settings"
+                )
         expected = tts_settings_sha256(
             engine=self.engine,
             provider_spec=self.provider_spec,
             voice=self.voice,
             options=self.options,
+            model_dir=self.model_dir,
+            speaker_id=self.speaker_id,
+            lexicon=self.lexicon,
         )
         if not hmac.compare_digest(self.settings_sha256, expected):
             raise ValueError(
                 "settings_sha256 does not match the TTS engine, provider, "
-                "voice and options"
+                "voice, model, speaker, lexicon and options"
             )
         return self
 
@@ -250,27 +329,60 @@ def create_tts_config(
     engine: str,
     provider_spec: str | None = None,
     voice: str | None = None,
+    model_dir: str | None = None,
+    speaker_id: int | None = None,
+    lexicon: list[str] | None = None,
     options: dict[str, Any] | None = None,
+    project_dir: str | Path | None = None,
 ) -> TtsConfig:
-    """Build a validated :class:`TtsConfig` with its settings digest."""
+    """Build a validated :class:`TtsConfig` with its settings digest.
+
+    When ``project_dir`` is supplied (or ``model_dir`` is already absolute),
+    sherpa model assets are validated locally for existence and readability.
+    No optional runtime is imported and nothing is downloaded.
+    """
     if provider_spec is not None:
         provider_spec = provider_spec.strip() or None
     if voice is not None:
         voice = voice.strip() or None
+    if model_dir is not None:
+        model_dir = model_dir.strip() or None
+    if lexicon is not None:
+        lexicon = [
+            item.strip() if isinstance(item, str) else item for item in lexicon
+        ]
     normalised_options = _normalised_tts_options(options)
     digest = tts_settings_sha256(
         engine=engine,
         provider_spec=provider_spec,
         voice=voice,
         options=normalised_options,
+        model_dir=model_dir,
+        speaker_id=speaker_id,
+        lexicon=lexicon,
     )
-    return TtsConfig(
+    config = TtsConfig(
         engine=engine,
         provider_spec=provider_spec,
         voice=voice,
+        model_dir=model_dir,
+        speaker_id=speaker_id,
+        lexicon=lexicon,
         options=normalised_options,
         settings_sha256=digest,
     )
+    if engine == "sherpa" and (
+        project_dir is not None
+        or (model_dir is not None and Path(model_dir).is_absolute())
+    ):
+        from .tts_sherpa import resolve_sherpa_paths
+
+        resolve_sherpa_paths(
+            model_dir=config.model_dir or "",
+            lexicon=config.lexicon or [],
+            project_dir=project_dir if project_dir is not None else Path.cwd(),
+        )
+    return config
 
 
 class EvidenceRef(_StrictModel):
@@ -517,12 +629,24 @@ def load_script(path: str | Path) -> NarrationScript:
         ) from error
 
 
-def _approval_document(approval: NarrationApproval) -> dict[str, Any]:
-    document = approval.model_dump(mode="json")
+def _prune_approval_document(document: dict[str, Any]) -> dict[str, Any]:
     # Preserve the AN-1 artifact shape when no TTS configuration was recorded.
     if document.get("tts") is None:
         document.pop("tts", None)
+        return document
+    tts = document.get("tts")
+    if isinstance(tts, dict):
+        # Preserve existing SAPI/provider artifact shape and approval digests
+        # when the new optional sherpa fields are unset.
+        for field_name in ("model_dir", "speaker_id", "lexicon"):
+            if tts.get(field_name) is None:
+                tts.pop(field_name, None)
     return document
+
+
+def _approval_document(approval: NarrationApproval) -> dict[str, Any]:
+    document = approval.model_dump(mode="json")
+    return _prune_approval_document(document)
 
 
 def dump_approval(approval: NarrationApproval) -> str:
@@ -666,9 +790,7 @@ def workflow_identity_sha256(project: Project) -> str:
 
 def _approval_digest(approval: NarrationApproval) -> str:
     document = approval.model_dump(mode="json", exclude={"approval_sha256"})
-    if document.get("tts") is None:
-        document.pop("tts", None)
-    return _sha256_json(document)
+    return _sha256_json(_prune_approval_document(document))
 
 
 def _create_approval(

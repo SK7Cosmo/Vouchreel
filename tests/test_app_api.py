@@ -1,0 +1,276 @@
+"""GUI-1 local API security and endpoint tests."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import socket
+from pathlib import Path
+
+import pytest
+
+from vouchreel.app.runtime import Application
+
+
+@pytest.fixture
+def app(tmp_path):
+    application = Application(
+        recent_path=tmp_path / "state" / "recent.json",
+        static_dir=tmp_path / "static",
+    )
+    application.start()
+    try:
+        yield application
+    finally:
+        application.shutdown()
+
+
+def request(
+    application,
+    method,
+    path,
+    *,
+    body=None,
+    token="__default__",
+    headers=None,
+    raw=None,
+):
+    connection = http.client.HTTPConnection("127.0.0.1", application.api.port, timeout=10)
+    outgoing = dict(headers or {})
+    if token == "__default__":
+        outgoing["Authorization"] = f"Bearer {application.token}"
+    elif token is not None:
+        outgoing["Authorization"] = f"Bearer {token}"
+    data = raw
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        outgoing.setdefault("Content-Type", "application/json")
+    connection.request(method, path, body=data, headers=outgoing)
+    response = connection.getresponse()
+    payload = response.read()
+    response_headers = {key.lower(): value for key, value in response.getheaders()}
+    connection.close()
+    if response_headers.get("content-type", "").startswith("application/json"):
+        parsed = json.loads(payload.decode("utf-8")) if payload else None
+    else:
+        parsed = payload
+    return response.status, response_headers, parsed
+
+
+def raw_http(port, text):
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
+        connection.sendall(text.encode("ascii"))
+        return connection.recv(65536).decode("utf-8", errors="replace")
+
+
+def test_app_info_requires_valid_token(app):
+    status, _, payload = request(app, "GET", "/api/app/info", token=None)
+    assert status == 401
+    assert payload["error"]["code"] == "unauthorized"
+
+    status, _, payload = request(app, "GET", "/api/app/info", token="wrong")
+    assert status == 401
+
+    status, _, payload = request(app, "GET", "/api/app/info")
+    assert status == 200
+    assert payload["name"] == "Vouchreel"
+    assert payload["version"]
+    assert "homeDirectory" in payload
+
+
+def test_origin_validation_and_preflight_never_wildcard(app):
+    origin = f"http://127.0.0.1:{app.api.port}"
+    status, headers, _ = request(
+        app, "POST", "/api/projects/close", body={}, headers={"Origin": origin}
+    )
+    assert status == 200
+    assert headers["access-control-allow-origin"] == origin
+    assert headers["access-control-allow-origin"] != "*"
+
+    status, _, payload = request(
+        app,
+        "GET",
+        "/api/app/info",
+        headers={"Origin": "http://evil.example"},
+    )
+    assert status == 403
+    assert payload["error"]["code"] == "invalid_origin"
+    assert "access-control-allow-origin" not in payload
+
+    status, headers, _ = request(
+        app, "OPTIONS", "/api/app/info", token=None, headers={"Origin": origin}
+    )
+    assert status == 204
+    assert headers["access-control-allow-origin"] == origin
+
+
+def test_host_header_is_validated(app):
+    port = app.api.port
+    response = raw_http(
+        port,
+        (
+            "GET /api/app/info HTTP/1.1\r\n"
+            "Host: evil.example\r\n"
+            f"Authorization: Bearer {app.token}\r\n"
+            "Connection: close\r\n\r\n"
+        ),
+    )
+    assert "403" in response.splitlines()[0]
+
+    response = raw_http(
+        port,
+        (
+            "GET /api/app/info HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{port}\r\n"
+            f"Authorization: Bearer {app.token}\r\n"
+            "Connection: close\r\n\r\n"
+        ),
+    )
+    assert "200" in response.splitlines()[0]
+
+
+def test_project_endpoints_lifecycle(app, tmp_path):
+    parent = tmp_path / "Projects"
+    parent.mkdir()
+
+    status, _, payload = request(
+        app, "POST", "/api/projects/preview", body={"name": "Demo", "parent": str(parent)}
+    )
+    assert status == 200
+    assert payload["ok"] is True
+
+    status, _, payload = request(
+        app, "POST", "/api/projects/create", body={"name": "Demo", "parent": str(parent)}
+    )
+    assert status == 200
+    project = payload["project"]
+    assert project["name"] == "Demo"
+
+    status, _, payload = request(app, "GET", "/api/projects/current")
+    assert payload["project"]["path"] == project["path"]
+
+    status, _, payload = request(app, "GET", "/api/projects/recent")
+    assert payload["projects"][0]["path"] == project["path"]
+
+    status, _, payload = request(app, "POST", "/api/projects/close", body={})
+    assert payload == {"project": None}
+    status, _, payload = request(app, "GET", "/api/projects/current")
+    assert payload["project"] is None
+
+    status, _, payload = request(
+        app, "POST", "/api/projects/open", body={"path": project["directory"]}
+    )
+    assert status == 200
+    assert payload["project"]["path"] == project["path"]
+
+
+def test_api_error_shapes_are_safe(app, tmp_path):
+    status, _, payload = request(
+        app, "POST", "/api/projects/create", body={"name": "Bad/Name", "parent": str(tmp_path)}
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_project_name"
+    assert "traceback" not in json.dumps(payload).lower()
+
+    status, _, payload = request(
+        app,
+        "POST",
+        "/api/projects/open",
+        body={"path": str(tmp_path / "missing")},
+    )
+    assert status == 404
+    assert payload["error"]["code"] == "project_not_found"
+
+    status, _, payload = request(
+        app,
+        "POST",
+        "/api/projects/create",
+        raw=b"{broken",
+        headers={"Content-Type": "application/json"},
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_json"
+
+    status, _, payload = request(app, "GET", "/api/does-not-exist")
+    assert status == 404
+    assert payload["error"]["code"] == "endpoint_not_found"
+
+    status, _, payload = request(
+        app, "POST", "/api/projects/close", raw=b"{}", headers={"Content-Type": "text/plain"}
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_content_type"
+
+
+def test_jobs_endpoints_require_auth_and_report_empty_registry(app):
+    status, _, _ = request(app, "GET", "/api/jobs", token=None)
+    assert status == 401
+    status, _, payload = request(app, "GET", "/api/jobs")
+    assert status == 200
+    assert payload == {"jobs": []}
+
+
+def test_dialog_endpoints_use_injected_callbacks(app):
+    app.configure_dialogs(folder=lambda: "C:/chosen", project=lambda: "C:/chosen/workflow.yaml")
+    status, _, payload = request(app, "POST", "/api/dialogs/folder", body={})
+    assert status == 200 and payload == {"path": "C:/chosen"}
+    status, _, payload = request(app, "POST", "/api/dialogs/project", body={})
+    assert status == 200 and payload == {"path": "C:/chosen/workflow.yaml"}
+
+
+def test_static_frontend_serves_bootstrap_and_blocks_traversal(tmp_path):
+    static = tmp_path / "static"
+    assets = static / "assets"
+    assets.mkdir(parents=True)
+    (static / "index.html").write_text(
+        "<html><!--VOUCHREEL_BOOTSTRAP--><body>app</body></html>", encoding="utf-8"
+    )
+    (assets / "app.js").write_text("console.log('ok')", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("do not serve", encoding="utf-8")
+
+    application = Application(
+        recent_path=tmp_path / "state" / "recent.json", static_dir=static
+    )
+    application.start()
+    try:
+        status, headers, body = request(application, "GET", "/", token=None)
+        assert status == 200
+        html = body.decode("utf-8")
+        assert application.token in html
+        assert "<!--VOUCHREEL_BOOTSTRAP-->" not in html
+        assert headers["x-content-type-options"] == "nosniff"
+        assert "content-security-policy" in headers
+
+        status, headers, body = request(application, "GET", "/assets/app.js", token=None)
+        assert status == 200
+        assert "javascript" in headers["content-type"]
+
+        status, _, _ = request(application, "GET", "/../secret.txt", token=None)
+        assert status == 404
+        status, _, _ = request(application, "GET", "/%2e%2e/secret.txt", token=None)
+        assert status == 404
+    finally:
+        application.shutdown()
+
+
+def test_lifecycle_start_and_shutdown(app, tmp_path):
+    assert app.is_running is True
+    port = app.api.port
+    assert port is not None
+    app.shutdown()
+    assert app.is_running is False
+
+    with pytest.raises(OSError):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+        try:
+            connection.request("GET", "/api/app/info")
+            connection.getresponse()
+        finally:
+            connection.close()
+
+
+def test_token_is_unique_per_application(tmp_path):
+    first = Application(recent_path=tmp_path / "a.json", static_dir=tmp_path / "s")
+    second = Application(recent_path=tmp_path / "b.json", static_dir=tmp_path / "s")
+    assert first.token != second.token
+    assert len(first.token) >= 32
