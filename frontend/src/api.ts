@@ -1,0 +1,123 @@
+import type {
+  AppInfo,
+  JobSummary,
+  ProjectDetail,
+  ProjectPreview,
+  RecentProject,
+} from "./types";
+
+declare global {
+  interface Window {
+    __VOUCHREEL_BOOTSTRAP__?: { token: string; apiBase: string };
+  }
+}
+
+export class ApiError extends Error {
+  code: string;
+  status: number;
+
+  constructor(message: string, code: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+interface ApiConfig {
+  base: string;
+  token: string;
+}
+
+function readConfig(): ApiConfig {
+  const params = new URLSearchParams(window.location.search);
+  const queryApi = params.get("api");
+  const queryToken = params.get("token");
+  const bootstrap = window.__VOUCHREEL_BOOTSTRAP__;
+  return {
+    base: queryApi || bootstrap?.apiBase || "",
+    token: queryToken || bootstrap?.token || "",
+  };
+}
+
+async function call<T>(
+  path: string,
+  options: { method?: string; body?: unknown } = {},
+): Promise<T> {
+  const config = readConfig();
+  const method = options.method ?? "GET";
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${config.token}`,
+  };
+  let body: string | undefined;
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(options.body);
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${config.base}${path}`, { method, headers, body });
+  } catch {
+    throw new ApiError(
+      "Vouchreel's local service is not reachable. Restart the application.",
+      "network_error",
+      0,
+    );
+  }
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) {
+    const error = (payload as { error?: { code?: string; message?: string } } | null)
+      ?.error;
+    if (response.status === 401) {
+      throw new ApiError(
+        "Vouchreel's local session could not be authenticated. Restart the application.",
+        "unauthorized",
+        401,
+      );
+    }
+    throw new ApiError(
+      error?.message || "The request could not be completed.",
+      error?.code || "request_failed",
+      response.status,
+    );
+  }
+  return payload as T;
+}
+
+export const api = {
+  info: () => call<AppInfo>("/api/app/info"),
+  recent: () => call<{ projects: RecentProject[] }>("/api/projects/recent"),
+  current: () => call<{ project: ProjectDetail | null }>("/api/projects/current"),
+  preview: (name: string, parent: string) =>
+    call<ProjectPreview>("/api/projects/preview", {
+      method: "POST",
+      body: { name, parent },
+    }),
+  create: (name: string, parent: string) =>
+    call<{ project: ProjectDetail }>("/api/projects/create", {
+      method: "POST",
+      body: { name, parent },
+    }),
+  open: (path: string) =>
+    call<{ project: ProjectDetail }>("/api/projects/open", {
+      method: "POST",
+      body: { path },
+    }),
+  close: () => call<{ project: null }>("/api/projects/close", { method: "POST" }),
+  chooseFolder: () =>
+    call<{ path: string | null }>("/api/dialogs/folder", { method: "POST" }),
+  chooseProject: () =>
+    call<{ path: string | null }>("/api/dialogs/project", { method: "POST" }),
+  jobs: () => call<{ jobs: JobSummary[] }>("/api/jobs"),
+};
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error) return error.message;
+  return "Something went wrong.";
+}

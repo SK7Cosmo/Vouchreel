@@ -1,23 +1,59 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "vouchreel"
-version = "0.1.0"
+version = "0.2.0"
 description = "Evidence-first Workflow Intelligence"
-requires-python = ">=3.10"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [
+    { name = "SK7Cosmo", email = "skailash71998@gmail.com" },
+]
+classifiers = [
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+]
 dependencies = ["playwright>=1.49", "pydantic>=2", "PyYAML>=6", "typer>=0.12", "Pillow>=10"]
 
 [project.optional-dependencies]
 ffmpeg = ["imageio-ffmpeg>=0.5"]
+tts-sapi = ["pyttsx3>=2.99,<3"]
+tts-sherpa = ["sherpa-onnx>=2.0.4,<3"]
+gui = ["pywebview>=5"]
 test = ["pytest>=8"]
 
 [project.scripts]
 vouchreel = "vouchreel.cli:app"
+vouchreel-gui = "vouchreel.app.__main__:main"
 # Deprecated alias kept for backwards compatibility with the previous CLI name.
 demoforge = "vouchreel.cli:app"
 
-[tool.setuptools.packages.find]
-include = ["vouchreel*"]
+[project.urls]
+Homepage = "https://github.com/SK7Cosmo/Vouchreel"
+Repository = "https://github.com/SK7Cosmo/Vouchreel"
+Issues = "https://github.com/SK7Cosmo/Vouchreel/issues"
 
+[tool.setuptools]
+packages = [
+    "vouchreel",
+    "vouchreel.app",
+    "vouchreel.examples",
+    "vouchreel.examples.sample",
+]
+
+[tool.setuptools.package-dir]
+vouchreel = "vouchreel"
+"vouchreel.app" = "vouchreel/app"
+"vouchreel.examples" = "examples"
+"vouchreel.examples.sample" = "examples/sample"
+
+[tool.setuptools.package-data]
+"vouchreel.app" = ["static/*", "static/assets/*"]
+"vouchreel.examples" = ["*.yaml"]
+"vouchreel.examples.sample" = ["*.html"]

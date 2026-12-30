@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from vouchreel import __version__
 from vouchreel.browser import (
     PlaywrightCapture, check_assertion, describe, explore, framing, launch,
     sync_playwright,
@@ -267,7 +268,7 @@ def test_capture_emits_capture_meta_and_step_scoped_outcome(tmp_path):
     assert kinds[0] == "capture_meta"
     meta = events[0]
     assert meta.step is None
-    assert meta.data == {"schema": 2, "tool": "vouchreel", "version": "0.1.0",
+    assert meta.data == {"schema": 2, "tool": "vouchreel", "version": __version__,
                          "viewport": {"width": 1600, "height": 900},
                          "context_selector": "dialog:modal"}
     assert kinds.index("capture_meta") < kinds.index("navigation")

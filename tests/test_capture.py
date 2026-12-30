@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from vouchreel import __version__
 from vouchreel.browser import (
     assertion_expected, assertion_observation, assertion_payload, capture_metadata,
     clip_text, describe, descriptor, descriptor_value, sanitize_text, sanitize_url,
@@ -192,7 +193,7 @@ def test_capture_metadata_structure():
     project = load_project(EXAMPLE)
     meta = capture_metadata(project)
     assert meta == {
-        "schema": 2, "tool": "vouchreel", "version": "0.1.0",
+        "schema": 2, "tool": "vouchreel", "version": __version__,
         "viewport": {"width": 1600, "height": 900},
         "context_selector": "dialog:modal",
     }

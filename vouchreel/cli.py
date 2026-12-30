@@ -1,12 +1,13 @@
 import json
+import re
 import sys
 from pathlib import Path
-import subprocess
 from typing import Annotated
 
 import typer
 
-from .browser import PlaywrightCapture, explore as explore_page, launch
+from . import __version__
+from .browser import PlaywrightCapture, explore as explore_page
 from .candidates import (
     CandidateStep,
     CLICK,
@@ -17,6 +18,7 @@ from .candidates import (
     candidate_workflow_to_project,
 )
 from .config import Project, load_project, save_project
+from .example import export_example
 from .interfaces import (
     CaptureProvider,
     NarrationProvider,
@@ -25,8 +27,20 @@ from .interfaces import (
 )
 from .narration import (
     DEFAULT_NARRATION_DIRECTORY,
+    import_audio,
     load_narration_provider,
     narrate_project,
+    synthesize_project,
+)
+from .narration_script import (
+    approval_path,
+    approve_script,
+    create_tts_config,
+    draft_project_script,
+    import_user_script,
+    review_script,
+    script_path,
+    write_script,
 )
 from .providers import (
     resolve_capture_provider,
@@ -38,6 +52,35 @@ from .render import FFmpegRenderer, ffmpeg_path, validate_output
 from .verification import build_verification_report, write_verification_report
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
+narration_app = typer.Typer(
+    no_args_is_help=True,
+    pretty_exceptions_enable=False,
+    help=(
+        "Draft, review, approve, synthesize and import Assisted Narration audio."
+    ),
+)
+app.add_typer(narration_app, name="narration")
+
+
+def _show_version(value: bool) -> None:
+    if value:
+        typer.echo(__version__)
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            callback=_show_version,
+            is_eager=True,
+            help="Show the version and exit.",
+        ),
+    ] = False,
+) -> None:
+    """Vouchreel Community Edition command line interface."""
 
 
 def render_project(
@@ -67,6 +110,15 @@ def render_project(
     # Each run owns a fresh directory to avoid stale evidence.
     if any(output.iterdir()):
         raise ValueError(f"Output directory must be empty: {output}")
+
+    from .narration_alignment import (
+        is_managed_project,
+        preflight_managed_narration,
+    )
+
+    managed_source = is_managed_project(project)
+    if managed_source is not None:
+        preflight_managed_narration(managed_source, project)
 
     if write_resolved_project:
         with (output / "resolved-project.json").open("x", encoding="utf-8") as snapshot:
@@ -226,6 +278,26 @@ workflow:
 
 
 @app.command()
+def example(
+    destination: Annotated[
+        Path,
+        typer.Option(
+            "--destination",
+            "-d",
+            help="Directory to create for the copied example project.",
+        ),
+    ] = Path("vouchreel-example"),
+) -> None:
+    """Copy the bundled example project to a directory."""
+    try:
+        written = export_example(destination)
+    except Exception as error:
+        fail(error)
+    typer.echo(f"Example written to {written.resolve()}")
+    typer.echo(f"Validate it with: vouchreel validate {written / 'workflow.yaml'}")
+
+
+@app.command()
 def validate(project: Path):
     """Validate project YAML and workflow action definitions."""
     try:
@@ -336,25 +408,34 @@ def verify(
 
 @app.command()
 def doctor(project: Path | None = None):
-    """Check local encoder and browser availability."""
-    from playwright.sync_api import sync_playwright
-    from .config import Card, Project, Action
+    """Check local FFmpeg, browser, font and optional TTS prerequisites."""
+    from .config import Action, Card, Project, load_project
+    from .doctor import (
+        FAIL,
+        format_diagnostic,
+        optional_engine_diagnostics,
+        run_checks,
+        tts_diagnostics,
+    )
 
     try:
-        encoder = ffmpeg_path()
-        version = subprocess.run([encoder, "-version"], check=True, capture_output=True, text=True)
-        typer.echo(version.stdout.splitlines()[0])
         config = load_project(project) if project else Project(
             url="about:blank", browser_channel="chrome",
             opening=Card(title="Test", subtitle="Test"),
             closing=Card(title="Test", subtitle="Test"), workflow=[Action(action="wait")],
         )
-        with sync_playwright() as playwright:
-            browser = launch(playwright, config)
-            typer.echo(f"Chromium {browser.version}: launched successfully")
-            browser.close()
     except Exception as error:
         fail(error)
+    try:
+        diagnostics = run_checks(config)
+        diagnostics.extend(tts_diagnostics(project))
+        diagnostics.extend(optional_engine_diagnostics(project))
+    except Exception as error:
+        fail(error)
+    for diagnostic in diagnostics:
+        typer.echo(format_diagnostic(diagnostic))
+    if any(diagnostic.status == FAIL for diagnostic in diagnostics):
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -536,3 +617,548 @@ def narrate(
             typer.echo(f"  {audio}")
     else:
         typer.echo("No narration actions required synthesis.")
+
+
+@narration_app.command("draft")
+def narration_draft(
+    project: Path,
+    events: Annotated[
+        Path | None,
+        typer.Option(
+            "--events",
+            help=(
+                "Recording events.jsonl (or recording directory) used as "
+                "evidence for deterministic drafting."
+            ),
+        ),
+    ] = None,
+    from_script: Annotated[
+        Path | None,
+        typer.Option(
+            "--from-script",
+            help=(
+                "Import a user-authored plain-text ('## Step N') or strict "
+                "YAML script instead of drafting from evidence."
+            ),
+        ),
+    ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Replace an existing narration/script.yaml sidecar.",
+        ),
+    ] = False,
+) -> None:
+    """Create narration/script.yaml from evidence or a user script."""
+    target = script_path(project)
+    try:
+        if events is not None and from_script is not None:
+            raise ValueError("--events and --from-script cannot be used together")
+        if target.exists() and not force:
+            raise FileExistsError(
+                f"refusing to overwrite existing narration script: {target} "
+                "(use --force to replace it)"
+            )
+        if from_script is not None:
+            script = import_user_script(project, from_script)
+        else:
+            events_path = _events_path(events) if events is not None else None
+            script = draft_project_script(project, events_path=events_path)
+        write_script(script, target)
+    except Exception as error:
+        fail(error)
+    ready = sum(segment.status == "ready" for segment in script.segments)
+    needs_review = len(script.segments) - ready
+    typer.echo(f"Narration script written to {target}")
+    typer.echo(
+        f"Segments: {len(script.segments)} "
+        f"(ready: {ready}, needs_review: {needs_review})"
+    )
+
+
+@narration_app.command("review")
+def narration_review(
+    project: Path,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Print the review payload as JSON."),
+    ] = False,
+) -> None:
+    """Display segment text, mapping, provenance, status and approval state."""
+    try:
+        payload = review_script(project)
+    except Exception as error:
+        fail(error)
+    if as_json:
+        typer.echo(json.dumps(payload, indent=2, ensure_ascii=False))
+        return
+    typer.echo(f"Project: {payload['project']}")
+    typer.echo(f"Script: {payload['script']}")
+    generator = payload["generator"]
+    typer.echo(f"Generator: {generator['mode']} ({generator['name']})")
+    approval = payload["approval"]
+    typer.echo(f"Approval: {approval['state']}")
+    for reason in approval["reasons"]:
+        typer.echo(f"  - {reason}")
+    if payload["validation_errors"]:
+        typer.echo("Mapping errors:")
+        for error in payload["validation_errors"]:
+            typer.echo(f"  - {error}")
+    summary = payload["summary"]
+    typer.echo(
+        f"Segments: {summary['segments']} "
+        f"(ready: {summary['ready']}, needs_review: {summary['needs_review']})"
+    )
+    for segment in payload["segments"]:
+        provenance = segment["provenance"]
+        provenance_label = provenance["kind"]
+        if provenance.get("generator"):
+            provenance_label += f" generator={provenance['generator']}"
+        if provenance.get("evidence"):
+            provenance_label += f" evidence={len(provenance['evidence'])}"
+        typer.echo()
+        typer.echo(
+            f"Step {segment['step']} [{segment['id']}] "
+            f"action={segment['action'] or 'out-of-range'} "
+            f"status={segment['status']} overflow={segment['overflow']} "
+            f"provenance={provenance_label}"
+        )
+        typer.echo(f"  text: {segment['text'] or '<empty>'}")
+        if segment["review_reasons"]:
+            typer.echo(
+                "  reasons: " + ", ".join(segment["review_reasons"])
+            )
+
+
+def _parse_option_value(raw: str):
+    value = raw.strip()
+    if not value:
+        raise ValueError("option value must not be empty")
+    lowered = value.lower()
+    if lowered == "true":
+        return True
+    if lowered == "false":
+        return False
+    if re.fullmatch(r"[+-]?\d+", value):
+        return int(value)
+    try:
+        number = float(value)
+    except ValueError:
+        return value
+    if number == number and number not in (float("inf"), float("-inf")):
+        return number
+    return value
+
+
+def _parse_cli_lexicon(lexicon: list[str] | None) -> list[str]:
+    parsed: list[str] = []
+    for item in lexicon or []:
+        for part in item.split(","):
+            value = part.strip()
+            if not value:
+                raise ValueError("--lexicon path must not be empty")
+            parsed.append(value)
+    return parsed
+
+
+def _parse_cli_tts(
+    *,
+    engine: str | None,
+    provider: str | None,
+    voice: str | None,
+    model_dir: str | None = None,
+    speaker_id: int | None = None,
+    lexicon: list[str] | None = None,
+    options: list[str] | None,
+    project_dir: Path | None = None,
+):
+    parsed_options: dict[str, object] = {}
+    for item in options or []:
+        if "=" not in item:
+            raise ValueError(f"--option must use key=value syntax: {item!r}")
+        key, raw = item.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise ValueError(f"--option key must not be empty: {item!r}")
+        if key in parsed_options:
+            raise ValueError(f"duplicate --option key: {key}")
+        parsed_options[key] = _parse_option_value(raw)
+    parsed_lexicon = _parse_cli_lexicon(lexicon)
+    has_sherpa_options = (
+        model_dir is not None or speaker_id is not None or bool(parsed_lexicon)
+    )
+    if engine is None:
+        if provider is not None:
+            engine = "provider"
+        elif has_sherpa_options:
+            raise ValueError(
+                "--model-dir, --speaker-id and --lexicon require --engine sherpa"
+            )
+        elif voice is not None or parsed_options:
+            raise ValueError(
+                "--voice and --option require --engine sapi or --provider module:attribute"
+            )
+        else:
+            return None
+    engine = engine.strip().lower()
+    if engine == "sapi":
+        if provider is not None:
+            raise ValueError("--provider cannot be combined with --engine sapi")
+        if has_sherpa_options:
+            raise ValueError(
+                "--model-dir, --speaker-id and --lexicon are only valid with "
+                "--engine sherpa"
+            )
+        if not voice:
+            raise ValueError(
+                "--engine sapi requires --voice <installed Windows SAPI5 voice>"
+            )
+        provider_spec = None
+    elif engine == "sherpa":
+        if provider is not None:
+            raise ValueError("--provider cannot be combined with --engine sherpa")
+        if voice is not None:
+            raise ValueError(
+                "--voice is for --engine sapi; use --speaker-id for --engine sherpa"
+            )
+        if parsed_options:
+            raise ValueError(
+                "--engine sherpa does not accept --option in this release; "
+                "use --model-dir, --speaker-id and --lexicon"
+            )
+        if not model_dir or not model_dir.strip():
+            raise ValueError(
+                "--engine sherpa requires --model-dir <Kokoro model directory>"
+            )
+        if speaker_id is None:
+            raise ValueError(
+                "--engine sherpa requires --speaker-id <numeric speaker ID>"
+            )
+        if not parsed_lexicon:
+            raise ValueError(
+                "--engine sherpa requires at least one --lexicon <path> "
+                "(repeat or comma-separate for multiple files)"
+            )
+        provider_spec = None
+    elif engine == "provider":
+        if not provider:
+            raise ValueError(
+                "--engine provider requires --provider module:attribute"
+            )
+        if has_sherpa_options:
+            raise ValueError(
+                "--model-dir, --speaker-id and --lexicon are only valid with "
+                "--engine sherpa"
+            )
+        provider_spec = provider
+    else:
+        raise ValueError(
+            f"unsupported TTS engine {engine!r}; supported engines: "
+            "sapi, sherpa, provider"
+        )
+    try:
+        return create_tts_config(
+            engine=engine,
+            provider_spec=provider_spec,
+            voice=voice,
+            model_dir=model_dir if engine == "sherpa" else None,
+            speaker_id=speaker_id if engine == "sherpa" else None,
+            lexicon=parsed_lexicon if engine == "sherpa" else None,
+            options=parsed_options,
+            project_dir=project_dir,
+        )
+    except Exception as error:
+        raise ValueError(f"invalid TTS settings: {error}") from error
+
+
+@narration_app.command("approve")
+def narration_approve(
+    project: Path,
+    engine: Annotated[
+        str | None,
+        typer.Option(
+            "--engine",
+            help=(
+                "Explicit TTS engine to approve: 'sapi' (Windows built-in speech "
+                "synthesis; default), 'sherpa' (optional local neural TTS using "
+                "Kokoro + sherpa-onnx), or 'provider' with --provider. Omit only "
+                "for uploaded-audio-only or legacy approval compatibility."
+            ),
+        ),
+    ] = None,
+    provider: Annotated[
+        str | None,
+        typer.Option(
+            "--provider",
+            help="Explicit narration provider import spec (module:attribute).",
+        ),
+    ] = None,
+    voice: Annotated[
+        str | None,
+        typer.Option(
+            "--voice",
+            help="Explicit voice identity (required for --engine sapi).",
+        ),
+    ] = None,
+    model_dir: Annotated[
+        str | None,
+        typer.Option(
+            "--model-dir",
+            help=(
+                "User-supplied Kokoro model directory (required for --engine "
+                "sherpa; relative paths resolve from the project directory). "
+                "Model files are never downloaded automatically."
+            ),
+        ),
+    ] = None,
+    speaker_id: Annotated[
+        int | None,
+        typer.Option(
+            "--speaker-id",
+            help=(
+                "Explicit numeric Kokoro speaker ID (required for --engine "
+                "sherpa)."
+            ),
+        ),
+    ] = None,
+    lexicon: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--lexicon",
+            help=(
+                "Explicit lexicon file path for --engine sherpa; repeat or "
+                "comma-separate for multiple files. Relative paths resolve "
+                "inside --model-dir."
+            ),
+        ),
+    ] = None,
+    options: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--option",
+            help=(
+                "Repeatable key=value synthesis option recorded in approval "
+                "(for sapi/provider, for example --option rate=170 "
+                "--option volume=1.0)."
+            ),
+        ),
+    ] = None,
+) -> None:
+    """Validate the complete script and write hash-bound approval.json."""
+    try:
+        project_dir = Path(project).resolve().parent
+        tts = _parse_cli_tts(
+            engine=engine,
+            provider=provider,
+            voice=voice,
+            model_dir=model_dir,
+            speaker_id=speaker_id,
+            lexicon=lexicon,
+            options=options,
+            project_dir=project_dir,
+        )
+        approval = approve_script(project, tts=tts)
+    except Exception as error:
+        fail(error)
+    typer.echo(f"Approval written to {approval_path(project)}")
+    typer.echo(f"Script SHA-256: {approval.script_sha256}")
+    typer.echo(f"Workflow SHA-256: {approval.workflow_sha256}")
+    if approval.tts is not None:
+        engine_label = approval.tts.engine
+        if approval.tts.provider_spec:
+            engine_label += f" ({approval.tts.provider_spec})"
+        typer.echo(f"TTS: engine={engine_label}")
+        if approval.tts.engine == "sherpa":
+            typer.echo(f"Speaker ID: {approval.tts.speaker_id}")
+            typer.echo(f"Model directory: {approval.tts.model_dir}")
+            typer.echo(
+                "Lexicon: " + ", ".join(approval.tts.lexicon or [])
+            )
+        else:
+            typer.echo(f"Voice: {approval.tts.voice or '<provider default>'}")
+        if approval.tts.options:
+            typer.echo(
+                "Options: "
+                + ", ".join(
+                    f"{key}={value}"
+                    for key, value in sorted(approval.tts.options.items())
+                )
+            )
+        typer.echo(f"TTS settings SHA-256: {approval.tts.settings_sha256}")
+
+
+@narration_app.command("import-audio")
+def narration_import_audio(
+    project: Path,
+    step: Annotated[
+        int,
+        typer.Option("--step", help="1-based workflow step to associate."),
+    ],
+    file: Annotated[
+        Path,
+        typer.Option("--file", help="Audio file to copy into the project."),
+    ],
+    text: Annotated[
+        str | None,
+        typer.Option(
+            "--text",
+            help="Optional transcript/text to store for the segment.",
+        ),
+    ] = None,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Print the import result as JSON."),
+    ] = False,
+) -> None:
+    """Copy uploaded audio into a project and bind it to one script step."""
+    try:
+        result = import_audio(project, step=step, file=file, text=text)
+    except Exception as error:
+        fail(error)
+    if as_json:
+        typer.echo(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
+        return
+    typer.echo(
+        f"Imported audio for step {result.step} [{result.segment_id}] to "
+        f"{result.audio}"
+    )
+    typer.echo(f"SHA-256: {result.audio_sha256}")
+    typer.echo(f"Duration: {result.duration_s:.3f}s")
+    if result.codec:
+        details = result.codec
+        if result.sample_rate:
+            details += f", {result.sample_rate} Hz"
+        if result.channels:
+            details += f", {result.channels} channel(s)"
+        typer.echo(f"Properties: {details}")
+    typer.echo(f"Approval: {result.approval_state}")
+    for reason in result.approval_reasons:
+        typer.echo(f"  - {reason}")
+
+
+@narration_app.command("synthesize")
+def narration_synthesize(
+    project: Path,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Print the synthesis result as JSON."),
+    ] = False,
+) -> None:
+    """Synthesize approved narration segments or materialize uploaded audio."""
+    try:
+        result = synthesize_project(project)
+    except Exception as error:
+        fail(error)
+    if as_json:
+        typer.echo(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
+        return
+    typer.echo(
+        "Synthesis complete: "
+        f"generated={result.generated}, uploaded={result.uploaded}, "
+        f"reused-cache={result.reused_cache}"
+    )
+    typer.echo(f"Engine: {result.engine or 'none (uploaded audio only)'}")
+    if result.engine == "sherpa":
+        speaker_id = None
+        try:
+            from .narration_script import approval_path, load_approval
+
+            approval = load_approval(approval_path(project))
+            if approval.tts is not None and approval.tts.engine == "sherpa":
+                speaker_id = approval.tts.speaker_id
+        except Exception:
+            pass
+        typer.echo(f"Speaker ID: {speaker_id if speaker_id is not None else 'none'}")
+    else:
+        typer.echo(f"Voice: {result.voice or 'none'}")
+    for entry in result.segments:
+        typer.echo(
+            f"Step {entry['step']} [{entry['segment_id']}] "
+            f"source={entry['source']} status={entry['status']} "
+            f"duration={entry['duration_s']:.3f}s audio={entry['audio']}"
+        )
+
+
+@narration_app.command("preview")
+def narration_preview(
+    project: Path,
+    capture_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--capture-provider",
+            help=(
+                "Explicit capture provider import spec (module:attribute or "
+                "module.attribute) used for timing-only capture."
+            ),
+        ),
+    ] = None,
+    no_audio: Annotated[
+        bool,
+        typer.Option(
+            "--no-audio",
+            help="Write the timing plan without rendering narration/preview.m4a.",
+        ),
+    ] = False,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Print the preview result as JSON."),
+    ] = False,
+) -> None:
+    """Plan narration timing and optionally render an audio-only preview."""
+    from .narration_alignment import preview_narration
+
+    try:
+        resolved_capture = (
+            resolve_capture_provider(capture_provider)
+            if capture_provider is not None
+            else None
+        )
+        result = preview_narration(
+            project,
+            capture_provider=resolved_capture,
+            render_audio=not no_audio,
+        )
+    except Exception as error:
+        fail(error)
+    plan = result["plan"]
+    if as_json:
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        timeline = plan["timeline"]
+        typer.echo(
+            "Timeline: "
+            f"opening={timeline['opening_s']:.3f}s "
+            f"body={timeline['body_start_s']:.3f}..{timeline['body_end_s']:.3f}s "
+            f"closing={timeline['closing_s']:.3f}s "
+            f"total={timeline['total_s']:.3f}s"
+        )
+        for segment in plan["segments"]:
+            text = result.get("texts", {}).get(segment["id"], "")
+            typer.echo(
+                f"Step {segment['step']} [{segment['id']}] "
+                f"status={segment['status']} "
+                f"offset={segment['offset_s']:.3f}s "
+                f"duration={segment['duration_s']:.3f}s "
+                f"start={segment['start_s']:.3f}s end={segment['end_s']:.3f}s "
+                f"window={segment['scene_start_s']:.3f}..{segment['scene_end_s']:.3f}s "
+                f"available={segment['available_s']:.3f}s "
+                f"slack={segment['slack_s']:.3f}s "
+                f"overflow={segment['overflow_s']:.3f}s "
+                f"policy={segment['overflow_policy']}"
+                + (f" text={text}" if text else "")
+            )
+        for warning in plan["warnings"]:
+            typer.echo(f"Warning: {warning}")
+        typer.echo(f"Plan: {result['plan_path']}")
+        if result.get("preview_audio"):
+            typer.echo(f"Preview audio: {result['preview_audio']}")
+        elif no_audio:
+            typer.echo("Preview audio: skipped (--no-audio)")
+        else:
+            typer.echo("Preview audio: skipped (no active cues)")
+    if result["blocking_errors"]:
+        if not as_json:
+            for error in result["blocking_errors"]:
+                typer.echo(f"Blocked: {error}", err=True)
+        raise typer.Exit(code=1)

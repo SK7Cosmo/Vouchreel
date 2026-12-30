@@ -53,10 +53,11 @@ class AudioCue:
 
 @dataclass
 class AudioPlan:
-    """Deterministically ordered cues and advisory planning warnings."""
+    """Deterministically ordered cues, warnings and blocking errors."""
 
     cues: list[AudioCue] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
 
 def _duration_for(
@@ -72,21 +73,27 @@ def plan_audio(
     scenes: Sequence[SceneTiming],
     opening_duration: float,
     durations: Mapping[str | Path, float | None] | None = None,
+    *,
+    total_duration: float | None = None,
 ) -> AudioPlan:
     """Plan narration and background cues on the full-video timeline.
 
     ``scenes`` are the rendered scenes in workflow order; narration is paired
     with ``project.workflow`` by step position. ``durations`` maps an audio
     asset path to its measured length in seconds. Missing durations are
-    allowed: the cue is still planned, only the length warnings are skipped.
+    allowed: the cue is still planned, only the length checks are skipped.
 
-    Missing files and overlong narration are reported as warnings and never
-    raise. Cues are sorted by start time, then kind (narration first) and path
-    so the result is deterministic.
+    Missing files are reported as warnings. Overflow beyond a scene's allowed
+    window (or beyond the narrative body / total video duration) adds a
+    blocking error as well as a warning; never silently truncates or extends
+    the video. Cues are sorted by start time, then kind (narration first) and
+    path so the result is deterministic.
     """
     durations = durations or {}
     cues: list[AudioCue] = []
     warnings: list[str] = []
+    errors: list[str] = []
+    epsilon = 1e-6
 
     background = project.audio.background
     if background:
@@ -128,21 +135,49 @@ def plan_audio(
         if duration is None:
             continue
         scene_length = scene.end - scene.start
-        if action.narration_offset + duration > scene_length + 1e-9:
-            warnings.append(
-                f"Step {index}: narration ({duration:.2f}s at offset "
-                f"{action.narration_offset:.2f}s) is longer than its scene "
-                f"({scene_length:.2f}s) and may overlap the next scene."
+        offset = action.narration_offset
+        available = max(0.0, scene_length - offset)
+        if offset < -epsilon or offset >= scene_length - epsilon:
+            message = (
+                f"Step {index}: narration offset {offset:.3f}s is outside the "
+                f"scene window 0.000..{scene_length:.3f}s "
+                f"(available {available:.3f}s, duration {duration:.3f}s, "
+                f"overrun {max(0.0, offset + duration - scene_length):.3f}s). "
+                "Rendering blocked."
             )
+            warnings.append(message)
+            errors.append(message)
+        elif offset + duration > scene_length + epsilon:
+            overrun = offset + duration - scene_length
+            message = (
+                f"Step {index}: narration ({duration:.3f}s at offset "
+                f"{offset:.3f}s) is longer than its scene ({scene_length:.3f}s) "
+                f"by {overrun:.3f}s (available {available:.3f}s). "
+                "Rendering blocked."
+            )
+            warnings.append(message)
+            errors.append(message)
         overflow = start + duration - body_end
-        if overflow > 1e-9:
-            warnings.append(
-                f"Step {index}: narration extends {overflow:.2f}s beyond the "
-                "end of the narrative body and will be truncated."
+        if overflow > epsilon:
+            message = (
+                f"Step {index}: narration extends {overflow:.3f}s beyond the "
+                "end of the narrative body. Rendering blocked."
             )
+            warnings.append(message)
+            errors.append(message)
+        if total_duration is not None:
+            total_overflow = start + duration - float(total_duration)
+            if total_overflow > epsilon:
+                message = (
+                    f"Step {index}: narration extends {total_overflow:.3f}s "
+                    f"beyond the total video duration {float(total_duration):.3f}s. "
+                    "Rendering blocked."
+                )
+                warnings.append(message)
+                errors.append(message)
 
     cues.sort(key=lambda cue: (cue.start, 0 if cue.kind == "narration" else 1, cue.path))
-    return AudioPlan(cues=cues, warnings=warnings)
+    return AudioPlan(cues=cues, warnings=warnings, errors=errors)
 
 
 AUDIO_SAMPLE_RATE = 48_000
