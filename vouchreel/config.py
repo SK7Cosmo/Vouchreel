@@ -182,7 +182,17 @@ def load_project(path: Path) -> Project:
     for action in project.workflow:
         if action.narration:
             action.narration = str(path.parent / action.narration)
+    # Keep the source YAML location available to sidecar-aware stages without
+    # adding a serialized model field.  Storing it directly in __dict__ keeps
+    # Project equality, model_dump() and YAML serialization unchanged.
+    project.__dict__["_source_path"] = path.resolve()
     return project
+
+
+def project_source_path(project: Project) -> Path | None:
+    """Return the YAML path a Project was loaded from, when known."""
+    value = project.__dict__.get("_source_path")
+    return Path(value) if value is not None else None
 
 
 def dump_project(project: Project) -> str:

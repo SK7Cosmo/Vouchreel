@@ -111,6 +111,15 @@ def render_project(
     if any(output.iterdir()):
         raise ValueError(f"Output directory must be empty: {output}")
 
+    from .narration_alignment import (
+        is_managed_project,
+        preflight_managed_narration,
+    )
+
+    managed_source = is_managed_project(project)
+    if managed_source is not None:
+        preflight_managed_narration(managed_source, project)
+
     if write_resolved_project:
         with (output / "resolved-project.json").open("x", encoding="utf-8") as snapshot:
             snapshot.write(project.model_dump_json(indent=2))
@@ -937,3 +946,87 @@ def narration_synthesize(
             f"source={entry['source']} status={entry['status']} "
             f"duration={entry['duration_s']:.3f}s audio={entry['audio']}"
         )
+
+
+@narration_app.command("preview")
+def narration_preview(
+    project: Path,
+    capture_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--capture-provider",
+            help=(
+                "Explicit capture provider import spec (module:attribute or "
+                "module.attribute) used for timing-only capture."
+            ),
+        ),
+    ] = None,
+    no_audio: Annotated[
+        bool,
+        typer.Option(
+            "--no-audio",
+            help="Write the timing plan without rendering narration/preview.m4a.",
+        ),
+    ] = False,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Print the preview result as JSON."),
+    ] = False,
+) -> None:
+    """Plan narration timing and optionally render an audio-only preview."""
+    from .narration_alignment import preview_narration
+
+    try:
+        resolved_capture = (
+            resolve_capture_provider(capture_provider)
+            if capture_provider is not None
+            else None
+        )
+        result = preview_narration(
+            project,
+            capture_provider=resolved_capture,
+            render_audio=not no_audio,
+        )
+    except Exception as error:
+        fail(error)
+    plan = result["plan"]
+    if as_json:
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        timeline = plan["timeline"]
+        typer.echo(
+            "Timeline: "
+            f"opening={timeline['opening_s']:.3f}s "
+            f"body={timeline['body_start_s']:.3f}..{timeline['body_end_s']:.3f}s "
+            f"closing={timeline['closing_s']:.3f}s "
+            f"total={timeline['total_s']:.3f}s"
+        )
+        for segment in plan["segments"]:
+            text = result.get("texts", {}).get(segment["id"], "")
+            typer.echo(
+                f"Step {segment['step']} [{segment['id']}] "
+                f"status={segment['status']} "
+                f"offset={segment['offset_s']:.3f}s "
+                f"duration={segment['duration_s']:.3f}s "
+                f"start={segment['start_s']:.3f}s end={segment['end_s']:.3f}s "
+                f"window={segment['scene_start_s']:.3f}..{segment['scene_end_s']:.3f}s "
+                f"available={segment['available_s']:.3f}s "
+                f"slack={segment['slack_s']:.3f}s "
+                f"overflow={segment['overflow_s']:.3f}s "
+                f"policy={segment['overflow_policy']}"
+                + (f" text={text}" if text else "")
+            )
+        for warning in plan["warnings"]:
+            typer.echo(f"Warning: {warning}")
+        typer.echo(f"Plan: {result['plan_path']}")
+        if result.get("preview_audio"):
+            typer.echo(f"Preview audio: {result['preview_audio']}")
+        elif no_audio:
+            typer.echo("Preview audio: skipped (--no-audio)")
+        else:
+            typer.echo("Preview audio: skipped (no active cues)")
+    if result["blocking_errors"]:
+        if not as_json:
+            for error in result["blocking_errors"]:
+                typer.echo(f"Blocked: {error}", err=True)
+        raise typer.Exit(code=1)

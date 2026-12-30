@@ -596,13 +596,16 @@ def _normalize_records(run: _StepRun) -> None:
 
 
 def _execute_step(page, step, project, effects, log, index, run,
-                  *, verification: bool = False) -> None:
+                  *, verification: bool = False,
+                  timing_only: bool = False) -> None:
     """Run one step up to and including its assertions.
 
     Raises on failure; the terminal outcome emission happens in ``perform``
     so a failed step still gets exactly one ``outcome_captured`` and one
     ``outcome_concluded``. In verification mode a non-fatal assertion result
     does not stop the remaining assertions; page loss still stops the step.
+    In timing-only mode assertions are skipped entirely and no visual effects
+    are applied, while the story timing events and pauses are preserved.
     """
     box = None
     if step.selector:
@@ -621,7 +624,10 @@ def _execute_step(page, step, project, effects, log, index, run,
              cues=[cue.model_dump() for cue in step.cues],
              box=box, frame=framing(page, box, project.context_selector), zoom=step.zoom)
     run.story_started = True
-    if box and not verification:
+    if box and timing_only:
+        # Mirror the render-time cursor move wait without applying effects.
+        page.wait_for_timeout(project.visuals.cursor_duration * 1000)
+    elif box and not verification:
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         effects.move(page, x, y)
         page.wait_for_timeout(project.visuals.cursor_duration * 1000)
@@ -632,18 +638,18 @@ def _execute_step(page, step, project, effects, log, index, run,
         case "navigate":
             page.goto(urljoin(project.url, step.url or project.url), wait_until="domcontentloaded")
         case "click":
-            if not verification:
+            if not verification and not timing_only:
                 effects.click(page)
             target.click()
         case "type":
-            if not verification:
+            if not verification and not timing_only:
                 effects.click(page)
             target.fill("")
             target.press_sequentially(step.text, delay=55)
         case "hover":
             target.hover()
         case "select":
-            if not verification:
+            if not verification and not timing_only:
                 effects.click(page)
             target.select_option(value=step.text)
         case "scroll":
@@ -653,7 +659,7 @@ def _execute_step(page, step, project, effects, log, index, run,
     log.emit("action_performed", index, action=step.action)
 
     stopped = False
-    for position, assertion in enumerate(step.assertions, 1):
+    for position, assertion in (() if timing_only else enumerate(step.assertions, 1)):
         if stopped:
             # Remaining assertions after an early stop are not evaluated.
             record = assertion_result(index, position, "not_evaluated",
@@ -791,11 +797,12 @@ def _complete_step(run: _StepRun, log: EventLog) -> None:
 
 
 def perform(page, step: Action, project: Project, effects: BrowserEffects,
-            log: EventLog, index: int, *, verification: bool = False):
+            log: EventLog, index: int, *, verification: bool = False,
+            timing_only: bool = False):
     run = _StepRun(index, step)
     try:
         _execute_step(page, step, project, effects, log, index, run,
-                      verification=verification)
+                      verification=verification, timing_only=timing_only)
     except Exception as error:
         run.error = error
         run.fatal = True
@@ -863,11 +870,14 @@ def _verification_step_error(run: _StepRun) -> dict:
 
 class PlaywrightCapture:
     def __init__(self, effects: BrowserEffects | None = None, *,
-                 verification: bool = False):
+                 verification: bool = False, timing_only: bool = False):
         self.effects = effects or DOMEffects()
         self.verification = verification
+        self.timing_only = timing_only
 
     def capture(self, project: Project, directory: Path) -> CaptureResult | VerificationResult:
+        if self.timing_only:
+            return self._capture_timing(project, directory)
         if self.verification:
             return self._capture_verification(project, directory)
         return self._capture_render(project, directory)
@@ -916,6 +926,78 @@ class PlaywrightCapture:
                 context.close()
                 browser.close()
             return CaptureResult(Path(video.path()), log.events, duration)
+
+    def _capture_timing(self, project: Project,
+                        directory: Path) -> VerificationResult:
+        """Execute the workflow with real pauses but no video or assertions."""
+        directory.mkdir(parents=True, exist_ok=True)
+        with sync_playwright() as playwright:
+            browser = launch(playwright, project)
+            context = None
+            try:
+                context = browser.new_context(
+                    viewport=viewport(project), device_scale_factor=1)
+                context.set_default_timeout(project.timeout_ms)
+                page = context.new_page()
+                log = EventLog(directory / "events.jsonl")
+                try:
+                    page.goto(project.url, wait_until="domcontentloaded")
+                except Exception as error:
+                    log.emit("step_failed", None, error=safe_step_error(error))
+                    return VerificationResult(
+                        events=log.events, stopped=True, duration=log.now())
+                log.align()
+                log.emit("capture_meta", **capture_metadata(project))
+                log.emit("navigation", url=sanitize_url(page.url))
+                stopped = False
+                for index, step in enumerate(project.workflow, 1):
+                    log.emit("step_started", index, action=step.action,
+                             selector=step.selector)
+                    if not page_available(page):
+                        log.emit("step_failed", index, error={
+                            "category": "page", "reason": "page_unavailable"})
+                        stopped = True
+                        break
+                    try:
+                        perform(page, step, project, self.effects, log,
+                                index, timing_only=True)
+                    except Exception as error:
+                        error_info = (
+                            {"category": "page", "reason": "page_unavailable"}
+                            if not page_available(page)
+                            else safe_step_error(error)
+                        )
+                        log.emit("step_failed", index, error=error_info)
+                        stopped = True
+                        break
+                    try:
+                        url = sanitize_url(page.url)
+                    except Exception as error:
+                        log.emit(
+                            "step_failed", index,
+                            error=(
+                                {"category": "page", "reason": "page_unavailable"}
+                                if not page_available(page)
+                                else safe_step_error(error)
+                            ),
+                        )
+                        stopped = True
+                        break
+                    log.emit("step_passed", index, url=url)
+                if not stopped:
+                    log.emit("capture_complete")
+                return VerificationResult(events=log.events, stopped=stopped,
+                                           duration=log.now())
+            finally:
+                if context is not None:
+                    try:
+                        context.close()
+                    except Exception:
+                        pass
+                try:
+                    browser.close()
+                except Exception:
+                    pass
 
     def _capture_verification(self, project: Project,
                               directory: Path) -> VerificationResult:

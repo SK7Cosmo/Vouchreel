@@ -208,11 +208,15 @@ def test_plan_render_audio_probes_only_when_cues_exist(tmp_path, monkeypatch):
 
 def test_plan_render_audio_injects_probed_durations(tmp_path, monkeypatch):
     asset = write_tone(tmp_path / "voice.wav", 1.0)
-    monkeypatch.setattr(render_module, "probe_duration", lambda path: 3.0)
+    monkeypatch.setattr(
+        "vouchreel.audio_probe.probe_audio",
+        lambda path: type("Probe", (), {"duration_s": 3.0})(),
+    )
     project = make_project([Action(action="wait", narration=asset)])
     plan = plan_render_audio(project, [Scene(0.0, 2.0)])
     assert len(plan.cues) == 1
     assert any("longer than its scene" in warning for warning in plan.warnings)
+    assert plan.errors
 
 
 def test_mux_audio_uses_temporary_file_and_replaces_atomically(tmp_path, monkeypatch):
@@ -319,13 +323,13 @@ def test_narrated_project_has_aac_audio_synced_to_scene_start(
     assert peak(samples, rate, expected + 0.8, expected + 1.0) < 80
 
 
-def test_background_overlapping_narration_and_long_clip_are_mixed(
+def test_background_overlapping_narration_is_mixed(
     tmp_path, ffmpeg_bin, monkeypatch
 ):
     footage = write_video(ffmpeg_bin, tmp_path / "raw.mp4", 2.4)
     music = write_tone(tmp_path / "music.wav", 0.7, 220.0)
-    first = write_tone(tmp_path / "first.wav", 2.5, 440.0)
-    second = write_tone(tmp_path / "second.wav", 6.0, 660.0)
+    first = write_tone(tmp_path / "first.wav", 0.7, 440.0)
+    second = write_tone(tmp_path / "second.wav", 0.8, 660.0)
     project = make_project(
         [
             Action(action="wait", narration=first),
@@ -351,7 +355,7 @@ def test_background_overlapping_narration_and_long_clip_are_mixed(
     audio = report["audio"]
     assert len(audio["cues"]) == 3
     assert [cue["kind"] for cue in audio["cues"]].count("background") == 1
-    assert any("truncated" in warning for warning in audio["warnings"])
+    assert not any("truncated" in warning for warning in audio["warnings"])
     starts = {cue["path"]: cue["start"] for cue in audio["cues"]}
     assert starts[first] == pytest.approx(2.0 + 0.2)
     assert starts[second] == pytest.approx(2.0 + 1.0)
@@ -366,6 +370,21 @@ def test_background_overlapping_narration_and_long_clip_are_mixed(
     # Narration is audible while the looped background plays underneath.
     assert peak(samples, rate, 2.3, 3.0) > 2000
     assert max(abs(value) for value in samples) <= 32767
+
+
+def test_legacy_overflow_blocks_before_rendering(
+    tmp_path, ffmpeg_bin, monkeypatch
+):
+    footage = write_video(ffmpeg_bin, tmp_path / "raw.mp4", 2.4)
+    voice = write_tone(tmp_path / "voice.wav", 2.5, 440.0)
+    project = make_project([Action(action="wait", narration=voice)])
+    capture = capture_with_scenes(footage, [(0.2, 1.0)], 2.4)
+    calls = count_ffmpeg_calls(monkeypatch)
+    directory = tmp_path / "out"; directory.mkdir()
+
+    with pytest.raises(Exception, match="blocks rendering"):
+        FFmpegRenderer().render(project, capture, directory)
+    assert calls == []
 
 
 def test_validate_output_requires_aac_when_audio_present(

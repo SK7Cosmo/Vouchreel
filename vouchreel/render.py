@@ -719,16 +719,47 @@ def body_filter_chain(project: Project, info: Layout, z: str, x: str, y: str,
     return filters
 
 
-def plan_render_audio(project: Project, scenes: list[Scene]) -> AudioPlan:
-    """Plan audio and probe clip durations only when there are usable cues."""
-    plan = plan_audio(project, scenes, project.opening.duration)
+def plan_render_audio(
+    project: Project,
+    scenes: list[Scene],
+    *,
+    total_duration: float | None = None,
+) -> AudioPlan:
+    """Plan legacy audio and measure narration clips only when cues exist."""
+    plan = plan_audio(
+        project, scenes, project.opening.duration, total_duration=total_duration
+    )
     if not plan.cues:
         return plan
-    durations = {}
-    for cue in plan.cues:
-        if cue.path not in durations:
-            durations[cue.path] = probe_duration(Path(cue.path))
-    return plan_audio(project, scenes, project.opening.duration, durations)
+    from .audio_probe import AudioProbeError, probe_audio
+
+    durations: dict[str, float | None] = {}
+    probe_errors: list[str] = []
+    for index, action in enumerate(project.workflow, 1):
+        narration = action.narration
+        if not narration or narration in durations:
+            continue
+        if not Path(narration).is_file():
+            continue
+        try:
+            durations[narration] = probe_audio(narration).duration_s
+        except AudioProbeError as error:
+            durations[narration] = None
+            probe_errors.append(
+                f"Step {index}: narration audio could not be probed: {error}. "
+                "Rendering blocked."
+            )
+    plan = plan_audio(
+        project,
+        scenes,
+        project.opening.duration,
+        durations,
+        total_duration=total_duration,
+    )
+    if probe_errors:
+        plan.errors.extend(probe_errors)
+        plan.warnings.extend(probe_errors)
+    return plan
 
 
 def mux_audio(plan: AudioPlan, video: Path, duration: float) -> None:
@@ -760,38 +791,9 @@ class FFmpegRenderer:
         directory = directory.resolve()
         raw = scenes_from(capture)
         scenes = hold_scenes(raw, capture.duration)
-        audio_plan = plan_render_audio(project, raw)
-        plans = export_subtitles(project, scenes, directory)
-        annotation_plans = plan_annotations(project, scenes)
-        bg = project.branding.background
-        color = "0x" + bg.lstrip("#")
-        transition = project.visuals.transition
-        cards = {}
         style = project.visuals.transition_style
-        for name, card in [("opening", project.opening), ("closing", project.closing)]:
-            cards[name] = make_card(card, project.branding, directory / f"{name}.png")
-            arguments = ["-loop", "1", "-framerate", str(FPS), "-i", f"{name}.png",
-                         "-t", str(card.duration)]
-            card_vf = card_filter(card, color, transition, style)
-            if card_vf is not None:
-                arguments += ["-vf", card_vf]
-            run_ffmpeg(directory, [*arguments, *ENCODE, f"{name}.mp4"])
-        info = layout(project)
-        visual = diagnose(project, raw, capture, plans, cards,
-                          annotation_plans=annotation_plans)
-        visual["caption_hold_seconds"] = round(sum(held.end - scene.end
-                                                  for held, scene in zip(scenes, raw)), 3)
-        visual["audio"] = {
-            "enabled": bool(audio_plan.cues),
-            "cues": [
-                {"kind": cue.kind, "path": cue.path, "start": cue.start,
-                 "volume": cue.volume}
-                for cue in audio_plan.cues
-            ],
-            "warnings": audio_plan.warnings,
-        }
-        (directory / "visual-report.json").write_text(json.dumps(visual, indent=2), encoding="utf-8")
-        z, x, y = zoom_expressions(project, scenes)
+        transition = project.visuals.transition
+
         # End the body after the final reading pause, fading over the recorder tail
         # instead of cutting into the last scene. Recorder padding is never shown.
         story_end = max((scene.end for scene in scenes), default=capture.duration)
@@ -805,6 +807,133 @@ class FFmpegRenderer:
         else:
             body_end = capture.duration
             fade_start = max(0.0, body_end - transition)
+        total_duration = (
+            float(project.opening.duration)
+            + float(body_end)
+            + float(project.closing.duration)
+        )
+
+        managed_plan = None
+        managed_source = None
+        audio_plan: AudioPlan
+        from .narration_alignment import (
+            PLAN_FILENAME,
+            audio_plan_from_managed_plan,
+            build_managed_plan,
+            is_managed_project,
+            plan_path,
+            write_plan,
+        )
+
+        managed_source = is_managed_project(project)
+        if managed_source is not None:
+            from .narration import NarrationError
+
+            managed_plan = build_managed_plan(
+                managed_source, project, raw, body_duration=body_end
+            )
+            write_plan(managed_plan, plan_path(managed_source))
+            if managed_plan["blocking_errors"]:
+                raise NarrationError(
+                    "managed narration plan is blocked: "
+                    + "; ".join(managed_plan["blocking_errors"])
+                )
+            audio_plan = audio_plan_from_managed_plan(
+                project, managed_plan, managed_source.parent
+            )
+        else:
+            from .narration import NarrationError
+
+            audio_plan = plan_render_audio(
+                project, raw, total_duration=total_duration
+            )
+            if audio_plan.errors:
+                raise NarrationError(
+                    "narration overflow blocks rendering: "
+                    + "; ".join(audio_plan.errors)
+                )
+
+        plans = export_subtitles(project, scenes, directory)
+        annotation_plans = plan_annotations(project, scenes)
+        bg = project.branding.background
+        color = "0x" + bg.lstrip("#")
+        cards = {}
+        for name, card in [("opening", project.opening), ("closing", project.closing)]:
+            cards[name] = make_card(card, project.branding, directory / f"{name}.png")
+            arguments = ["-loop", "1", "-framerate", str(FPS), "-i", f"{name}.png",
+                         "-t", str(card.duration)]
+            card_vf = card_filter(card, color, transition, style)
+            if card_vf is not None:
+                arguments += ["-vf", card_vf]
+            run_ffmpeg(directory, [*arguments, *ENCODE, f"{name}.mp4"])
+        info = layout(project)
+        visual = diagnose(project, raw, capture, plans, cards,
+                          annotation_plans=annotation_plans)
+        visual["caption_hold_seconds"] = round(sum(held.end - scene.end
+                                                  for held, scene in zip(scenes, raw)), 3)
+        active_cues = [cue for cue in audio_plan.cues if cue.start < total_duration]
+        plan_segments_by_key: dict[tuple[str, float], dict] = {}
+        if managed_plan is not None and managed_source is not None:
+            for segment in managed_plan.get("segments", []):
+                if segment.get("audio"):
+                    key = (
+                        str((managed_source.parent / segment["audio"]).resolve()),
+                        round(float(segment["start_s"]), 6),
+                    )
+                    plan_segments_by_key[key] = segment
+        cues_payload = []
+        for cue in audio_plan.cues:
+            entry = {
+                "kind": cue.kind,
+                "path": cue.path,
+                "start": cue.start,
+                "volume": cue.volume,
+            }
+            segment = plan_segments_by_key.get(
+                (str(Path(cue.path).resolve()), round(float(cue.start), 6))
+            )
+            if segment is not None:
+                entry.update(
+                    {
+                        "end": segment["end_s"],
+                        "segment_id": segment["id"],
+                        "step": segment["step"],
+                        "status": segment["status"],
+                        "overflow_allowed": segment["overflow_allowed"],
+                    }
+                )
+            elif cue.kind == "background":
+                entry["end"] = round(total_duration, 3)
+            cues_payload.append(entry)
+        audio_report = {
+            "enabled": bool(active_cues),
+            "cues": cues_payload,
+            "warnings": list(audio_plan.warnings),
+        }
+        if audio_plan.cues and not active_cues:
+            audio_report["skipped"] = True
+        visual["audio"] = audio_report
+        if managed_plan is not None:
+            visual["narration"] = {
+                "plan": f"{Path('narration') / PLAN_FILENAME}".replace("\\", "/"),
+                "approval_sha256": managed_plan.get("approval_sha256"),
+                "timeline": managed_plan["timeline"],
+                "segments": managed_plan["segments"],
+                "warnings": list(managed_plan["warnings"]),
+                "blocking_errors": list(managed_plan["blocking_errors"]),
+            }
+            for warning in list(managed_plan["warnings"]) + list(audio_plan.warnings):
+                if warning not in visual["warnings"]:
+                    visual["warnings"].append(warning)
+            visual["summary"]["warnings"] = len(visual["warnings"])
+
+        def write_visual_report() -> None:
+            (directory / "visual-report.json").write_text(
+                json.dumps(visual, indent=2), encoding="utf-8"
+            )
+
+        write_visual_report()
+        z, x, y = zoom_expressions(project, scenes)
         filters = body_filter_chain(
             project, info, z, x, y, fade_start, body_end, color)
         run_ffmpeg(directory, ["-i", str(capture.footage.resolve()), "-filter_threads", "4",
@@ -813,14 +942,46 @@ class FFmpegRenderer:
         walkthrough = directory / "walkthrough.mp4"
         run_ffmpeg(directory, ["-f", "concat", "-safe", "0", "-i", "segments.txt",
             "-c", "copy", "-movflags", "+faststart", "walkthrough.mp4"])
+        duration = probe_duration(walkthrough)
+        if managed_plan is not None:
+            from .narration import NarrationError
+
+            if duration and abs(
+                float(duration) - float(managed_plan["timeline"]["total_s"])
+            ) > 0.001 and managed_source is not None:
+                actual_body = max(
+                    0.0,
+                    float(duration)
+                    - float(project.opening.duration)
+                    - float(project.closing.duration),
+                )
+                refreshed = build_managed_plan(
+                    managed_source, project, raw, body_duration=actual_body
+                )
+                write_plan(refreshed, plan_path(managed_source))
+                if refreshed["blocking_errors"]:
+                    raise NarrationError(
+                        "managed narration plan is blocked after encoding: "
+                        + "; ".join(refreshed["blocking_errors"])
+                    )
+                managed_plan = refreshed
+                audio_plan = audio_plan_from_managed_plan(
+                    project, managed_plan, managed_source.parent
+                )
+                visual["narration"]["timeline"] = managed_plan["timeline"]
+                visual["narration"]["segments"] = managed_plan["segments"]
+                visual["audio"]["enabled"] = any(
+                    cue.start < float(duration) for cue in audio_plan.cues
+                )
+                write_visual_report()
         if audio_plan.cues:
-            duration = probe_duration(walkthrough)
             if not duration:
                 raise RuntimeError(
                     f"Could not determine the duration of {walkthrough} for audio composition; "
                     "see ffmpeg.log"
                 )
-            mux_audio(audio_plan, walkthrough, duration)
+            if any(cue.start < float(duration) for cue in audio_plan.cues):
+                mux_audio(audio_plan, walkthrough, float(duration))
         return walkthrough
 
 
