@@ -1,8 +1,15 @@
-# Vouchreel implementation plan
+# Vouchreel Product Roadmap & Implementation History
 
-## Completed
+## Status
 
-- DF-01: Installable package, all five Typer commands, strict YAML validation, structured execution events and provider interfaces.
+- DF-01 through DF-06: Completed historical DemoForge work.
+- M2.6 through M2.9: Completed Vouchreel milestones.
+- M2.10: In progress — Release Readiness and Community Edition v0.2.0.
+- M2.11: Planned — MCP Integration.
+
+## Completed historical DemoForge work (DF-01 – DF-06)
+
+- DF-01: Installable package, all ten Typer commands, strict YAML validation, structured execution events and provider interfaces.
 - DF-02: Chromium session, DOM/accessibility exploration, interactive target bounds, navigation, click, type, scroll, hover, wait, select and assertions.
 - DF-03: Animated cursor and ripple, target highlighting, eased zoom and pan, benefit-led captions, chapter headings, reading pauses and branded bookends.
 - DF-04: Continuous Playwright browser video recording, FFmpeg H.264 composition, 1080p/30 FPS, SRT captions, keyframe screenshots and decode validation.
@@ -18,10 +25,25 @@
   - Captions are held across inter-scene gaps (1.23 s of previously blank time in the Relay run) and the body fades out after the final reading pause.
   - `visual-report.json` records camera crops, caption fit, card fit, idle time and reading-pace warnings.
   - Revised Relay walkthrough: 77.20 s, 1920×1080 at 30 FPS, 11 steps, 10 assertions, full decode, zero visual warnings. 33 automated tests pass.
+
+## Completed Vouchreel milestones (M2.6 – M2.9)
+
 - M2.6: Passive browser recording, event aggregation/inspection and candidate workflow generation (`record`, `inspect`, `generate`), with strict YAML output and explicit selector-based authoring.
 - M2.7: Presentation and optional narration: multi-cue captions, camera easing and per-action transitions, element-anchored annotations, optional audio/narration planning and composition, and explicit `narrate --provider` synthesis. An M2.7 acceptance audit was completed with notes.
 - M2.8: Standalone workflow verification: additive assertion observations, pure deterministic `verification-report.json` builder/writer, render-free verification execution with continued assertions and safe stopping, and `vouchreel verify`. Candidate assertion propagation was deferred to M2.9.
 - M2.9: Extension architecture completed: candidate assertion propagation (M2.8 Slice 4), shared explicit provider resolution with narration class-loading fix, `render`/`verify` CLI provider options, and documented/contract-tested extension interfaces.
+
+## In progress
+
+### M2.10 — Release Readiness and Community Edition v0.2.0
+
+Release-readiness work for the first public Community Edition release: establishing the 0.2.0 product identity and version, MIT licensing and package metadata, CLI version reporting, documentation organization and release validation. The release has not been published.
+
+## Planned
+
+### M2.11 — MCP Integration
+
+Next planned milestone after release readiness. It covers MCP (Model Context Protocol) integration on top of the existing workflow, event and verification data. Detailed design and scope will be defined during that milestone.
 
 ## Pending extensions
 

@@ -15,6 +15,7 @@ import pytest
 from typer.testing import CliRunner
 
 import vouchreel.cli as cli
+from vouchreel import __version__
 from vouchreel.cli import app
 from vouchreel.events import Event, read_events
 from vouchreel.recording import (
@@ -79,6 +80,21 @@ def test_each_command_has_help():
 def test_demoforge_alias_still_available():
     from vouchreel.cli import app as demoforge_app
     assert demoforge_app is app
+
+
+def test_version_option_prints_package_version():
+    result = runner.invoke(app, ["--version"])
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == __version__ == "0.2.0"
+
+
+def test_help_includes_version_option_and_commands():
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0, result.output
+    assert "--version" in result.output
+    for command in ("init", "validate", "render", "verify", "doctor",
+                    "record", "inspect", "generate", "narrate"):
+        assert command in result.output
 
 
 # ---------------------------------------------------------------------------

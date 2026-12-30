@@ -379,4 +379,4 @@ The event clock begins when the browser context is created and is re-based immed
 
 `visual-report.json` records the body composition, caption band, per-scene camera frame and crop, whether the target and frame are visible, caption size and line count, card text sizes, idle seconds, caption-hold seconds and reading-pace warnings. When annotations are configured it also records each annotation's timing, placement, mapped position and geometry warnings. The CLI copies the summary, warnings and notes into `report.json`. Diagnostics are advisory and do not fail a render.
 
-Current scope includes a single browser page, top-level document interactions, and silent videos. Browser-native scroll, selectors and assertions are supported. See [PLAN.md](plans/PLAN.md) for remaining enhancements.
+Current scope includes a single browser page, top-level document interactions, and silent videos. Browser-native scroll, selectors and assertions are supported. See the [roadmap](roadmap/IMPLEMENTATION_PLAN.md) for remaining enhancements.

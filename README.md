@@ -4,42 +4,102 @@ Vouchreel is an evidence-first workflow intelligence platform: it records real C
 
 ## Install on Windows
 
-Use Python 3.10 or newer. From the project directory in PowerShell:
+Vouchreel 0.2.0 supports Windows 10/11 with Python 3.12. From the folder containing the downloaded v0.2.0 release files in PowerShell:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[ffmpeg,test]"
-$env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path (Get-Location) '.venv\browsers')
-python -m playwright install ffmpeg
-vouchreel doctor --project examples/workflow.yaml
+python -m pip install .\vouchreel-0.2.0-py3-none-any.whl
 ```
 
-The example uses locally installed Chrome. For managed Chromium, run `python -m playwright install chromium` with the same environment variable and remove `browser_channel: chrome` from the workflow. A normal FFmpeg installation on PATH is also supported. Use a build containing libx264, libass and zoompan.
-
-If script activation is disabled, run commands through `.\.venv\Scripts\python.exe -m vouchreel` instead. Keep the recording binary path set in the current shell.
-
-## Generate the example
+The source distribution is also available and installs the same files:
 
 ```powershell
-vouchreel validate examples/workflow.yaml
-vouchreel explore examples/workflow.yaml --output output/exploration.json
-vouchreel verify examples/workflow.yaml --output output/verification
-vouchreel render examples/workflow.yaml --output output/my-run
+python -m pip install .\vouchreel-0.2.0.tar.gz
 ```
 
-The sample application is a self-contained local HTML workspace with task creation, status changes, filtering and search. No server is needed. Open the generated `output/my-run/walkthrough.mp4` in a media player.
+Required runtime dependencies (Playwright, Pydantic, PyYAML, Typer and Pillow) are installed automatically. The optional `ffmpeg` extra (`vouchreel[ffmpeg]`) installs `imageio-ffmpeg>=0.5` as an FFmpeg fallback when no system FFmpeg is on `PATH`; the optional `test` extra installs `pytest` for contributors. To install the fallback alongside the wheel without using an extra:
+
+```powershell
+python -m pip install .\vouchreel-0.2.0-py3-none-any.whl "imageio-ffmpeg>=0.5"
+```
+
+From a source checkout, `python -m pip install -e ".[ffmpeg]"` installs the same optional fallback. If script activation is disabled, run commands through `.\.venv\Scripts\python.exe -m vouchreel` instead.
+
+### Browser setup
+
+The bundled example and the `vouchreel init` starter use locally installed Google Chrome (`browser_channel: chrome`). Install Google Chrome and Playwright's recording FFmpeg component:
+
+```powershell
+python -m playwright install ffmpeg
+```
+
+To use Playwright-managed Chromium instead, remove `browser_channel: chrome` from the project YAML and install Chromium (this also installs Playwright's FFmpeg component):
+
+```powershell
+python -m playwright install chromium
+```
+
+If you set `PLAYWRIGHT_BROWSERS_PATH`, use the same value for both `python -m playwright install` and every `vouchreel` command.
+
+### FFmpeg
+
+`vouchreel render` requires an FFmpeg executable with the `zoompan` filter, the `ass`/`subtitles` (libass) subtitle filter, and the `libx264` and `aac` encoders. Install a full FFmpeg build, add its `bin` folder to `PATH`, then open a new PowerShell window so the updated `PATH` is visible. Minimal builds without libx264 or libass cannot render videos.
+
+If system FFmpeg is not available, install the optional fallback with `python -m pip install "imageio-ffmpeg>=0.5"` (or `python -m pip install -e ".[ffmpeg]"` from a source checkout), or point directly to an executable:
+
+```powershell
+$env:VOUCHREEL_FFMPEG = "C:\path\to\ffmpeg.exe"
+```
+
+`VOUCHREEL_FFMPEG` takes precedence over `PATH` and `imageio-ffmpeg`; the legacy `DEMOFORGE_FFMPEG` environment variable is also recognized.
+
+## Run the bundled example
+
+Copy the packaged example to a new directory:
+
+```powershell
+vouchreel example --destination my-example
+```
+
+This creates `my-example\workflow.yaml`, `my-example\branding.yaml` and `my-example\sample\index.html` with the workflow's relative paths preserved. The command never writes into the installed package and refuses to overwrite an existing destination; choose a fresh destination if it already exists. The default destination is `vouchreel-example` when `--destination` is omitted. To locate the bundled example directory without exporting it:
+
+```powershell
+python -c "from vouchreel.example import example_directory; print(example_directory())"
+```
+
+Then validate, diagnose and run the exported example:
+
+```powershell
+vouchreel validate my-example\workflow.yaml
+vouchreel doctor --project my-example\workflow.yaml
+vouchreel explore my-example\workflow.yaml --output output\exploration.json
+vouchreel verify my-example\workflow.yaml --output output\verification
+vouchreel render my-example\workflow.yaml --output output\my-run
+```
+
+The sample application is a self-contained local HTML workspace with task creation, status changes, filtering and search. No server is needed. Open the generated `output\my-run\walkthrough.mp4` in a media player.
 
 `vouchreel verify` runs the workflow in a browser without recording video, rendering or requiring FFmpeg, continues through later assertions and steps after a definitive assertion failure, and writes `verification-report.json` into an initially empty output directory (default `output/verification`); the default capture provider also writes `events.jsonl`. It stops safely on page/browser loss, failed actions or navigation errors and reports the remaining steps and assertions as `UNVERIFIED`. The report is deterministic for the same project and events; it includes sanitized project/URL identity and a SHA-256 project hash, step and assertion statuses, observations, evidence references, warnings and execution-stop metadata. The command exits `0` only for an overall `PASS`; `FAIL`, `UNVERIFIED`, `NOT_ASSERTED`, `OBSERVED` and setup errors exit nonzero. `render` keeps its existing fail-fast behavior and does not require verification.
+
+## Diagnose prerequisites
+
+`vouchreel doctor [--project PATH]` checks local prerequisites and prints a `PASS`, `WARNING` or `FAIL` line for each check, followed by remediation for any problem:
+
+- FFmpeg discovery (explicit environment override, `PATH`, or optional `imageio-ffmpeg`), version, exact executable path, required filters (`zoompan`, `ass`/`subtitles`) and encoders (`libx264`, `aac`).
+- A real browser launch and clean close, reporting whether Playwright-managed Chromium or a configured channel such as Chrome is used.
+- The configured or default caption font family/file, its Pillow resolution and any fallback.
+
+Warnings for optional items, such as an unavailable `imageio-ffmpeg` fallback or a font fallback, do not fail the command. `doctor` exits `0` when required prerequisites pass and nonzero when a required prerequisite fails. `--project` checks that project's `browser_channel` and `branding`; without `--project`, it checks the default Chrome channel and Arial font. `doctor` reports problems but never downloads or installs anything.
 
 ### Explicit provider overrides
 
 `render` and `verify` accept optional explicit import specifications for provider injection, using `module:attribute` or `module.attribute`. The target may be an existing provider instance, a no-argument provider class or a no-argument callable factory returning an instance:
 
 ```powershell
-vouchreel render examples/workflow.yaml --output output/custom --capture-provider myproviders.capture:Provider --renderer myproviders.render:Renderer
-vouchreel verify examples/workflow.yaml --output output/custom-verify --capture-provider myproviders.verify:Provider
-vouchreel narrate examples/workflow.yaml --provider myproviders.narration:Provider
+vouchreel render my-example\workflow.yaml --output output/custom --capture-provider myproviders.capture:Provider --renderer myproviders.render:Renderer
+vouchreel verify my-example\workflow.yaml --output output/custom-verify --capture-provider myproviders.verify:Provider
+vouchreel narrate my-example\workflow.yaml --provider myproviders.narration:Provider
 ```
 
 `render` requires `capture` and `render` methods for its capture provider and renderer; `verify` requires `capture`; `narrate` requires `synthesize`. A custom renderer must return the rendered `Path`, create `visual-report.json` in the output directory with `summary`, `warnings` and `notes`, and produce an FFmpeg-decodable 1920×1080, 30 FPS MP4 (optional audio must be AAC) because `render_project` validates it with `validate_output()`. `verify_project` writes `verification-report.json` itself; the capture provider owns `events.jsonl` (the default verification provider writes it, while custom providers must write it if that evidence artifact is required). When options are omitted, the existing defaults are unchanged (`PlaywrightCapture()`, `FFmpegRenderer()` and verification-only `PlaywrightCapture(verification=True)`). There is no plugin discovery, registry or YAML provider-selection field. Explicit specifications execute trusted code with your user privileges and are not sandboxed, so only use modules you trust; invalid specifications fail before output directories are created.
@@ -100,10 +160,23 @@ Privacy protections are defensive, not guarantees. Password values and hidden-el
 
 Use feature benefit copy for captions. Allow enough reading time, and select the specific target for focused zoom. A branding mapping can also be referenced by a YAML filename relative to the workflow.
 
+## Troubleshooting
+
+- **FFmpeg is missing or lacks required capabilities:** `vouchreel doctor` reports the selected executable and any missing filters or encoders. Install a full FFmpeg build and add its `bin` folder to `PATH`, or install the optional fallback with `python -m pip install "imageio-ffmpeg>=0.5"` (or `-e ".[ffmpeg]"` from a source checkout). If `PATH` contains an unusable FFmpeg, `doctor` reports a failure rather than silently switching to another executable; fix `PATH` or set `VOUCHREEL_FFMPEG` to a capable `ffmpeg.exe`.
+- **Browser fails to launch:** the example and default `doctor` check use `browser_channel: chrome`, which requires Google Chrome installed on Windows. For Playwright-managed Chromium, remove `browser_channel` from the project YAML and run `python -m playwright install chromium`. If `PLAYWRIGHT_BROWSERS_PATH` is set, use the same value for installs and `vouchreel` commands.
+- **Playwright reports a missing recording component or module:** run `python -m playwright install ffmpeg` for Chrome-channel workflows, and reinstall the package if Playwright itself is missing.
+- **Font warning:** install the configured font family, or set `branding.font_file` to a readable `.ttf` file; remove an invalid `font_file` to use the default Arial family on Windows. Warnings do not block rendering, but text may use fallback metrics or a substituted font.
+- **Example destination already exists:** `vouchreel example` never overwrites existing files; pass a new `--destination`. Keep the exported files together because the example's URL and `branding.yaml` paths are relative to `workflow.yaml`.
+- **PowerShell will not activate the environment:** run commands through `.\.venv\Scripts\python.exe -m vouchreel` instead.
+
 ## Tests
 
 ```powershell
 python -m pytest
 ```
 
-The browser tests use installed Chrome. See [architecture](docs/architecture.md) and [implementation plan](docs/plans/PLAN.md) for design and current status.
+The browser tests use installed Chrome. See [architecture](docs/architecture.md) and [roadmap](docs/roadmap/IMPLEMENTATION_PLAN.md) for design and current status.
+
+## License
+
+Vouchreel Community Edition is released under the [MIT License](LICENSE).

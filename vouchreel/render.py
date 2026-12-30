@@ -58,17 +58,34 @@ READING_SECONDS_PER_WORD = 0.3
 READING_BASE_SECONDS = 1.0
 
 
-def ffmpeg_path() -> str:
+def ffmpeg_env_override() -> tuple[str, str] | None:
     # VOUCHREEL_FFMPEG is the new name; DEMOFORGE_FFMPEG is kept as a
     # backwards-compatible alias for existing environments.
-    configured = (os.environ.get("VOUCHREEL_FFMPEG")
-                  or os.environ.get("DEMOFORGE_FFMPEG")
-                  or shutil.which("ffmpeg"))
-    if configured:
-        return configured
+    for name in ("VOUCHREEL_FFMPEG", "DEMOFORGE_FFMPEG"):
+        value = os.environ.get(name)
+        if value:
+            return value, name
+    return None
+
+
+def ffmpeg_on_path() -> str | None:
+    return shutil.which("ffmpeg")
+
+
+def ffmpeg_from_imageio() -> str:
+    import imageio_ffmpeg
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def ffmpeg_path() -> str:
+    override = ffmpeg_env_override()
+    if override:
+        return override[0]
+    found = ffmpeg_on_path()
+    if found:
+        return found
     try:
-        import imageio_ffmpeg
-        return imageio_ffmpeg.get_ffmpeg_exe()
+        return ffmpeg_from_imageio()
     except ImportError as error:
         raise RuntimeError("FFmpeg not found. Install FFmpeg or vouchreel[ffmpeg].") from error
 
