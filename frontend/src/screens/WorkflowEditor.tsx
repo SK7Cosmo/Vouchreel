@@ -3,6 +3,12 @@ import { api, ApiError, errorMessage } from "../api";
 import type { WorkflowDocument, WorkflowStepDetail } from "../types";
 import { Icon } from "../icons";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { EditorActionBar } from "./EditorActionBar";
+import {
+  editorSaveDisabledReason,
+  editorStatus,
+} from "./editorChrome";
+import { useInspectorScroll } from "./useInspectorScroll";
 import {
   WORKFLOW_ACTIONS,
   actionNeedsScroll,
@@ -156,6 +162,15 @@ export function WorkflowEditor({
   const [reloadError, setReloadError] = useState<string | null>(null);
   const requestId = useRef(0);
   const savingRef = useRef(false);
+  const { ref: inspectorRef, requestScroll: requestInspectorScroll } =
+    useInspectorScroll(selectedIndex);
+  const selectStep = useCallback(
+    (index: number) => {
+      setSelectedIndex(index);
+      requestInspectorScroll();
+    },
+    [requestInspectorScroll],
+  );
 
   const dirty = useMemo(
     () => isDraftDirty(draftSteps, baselineSteps),
@@ -403,13 +418,11 @@ export function WorkflowEditor({
     ? backendIssues.filter((issue) => issue.stepIndex === selectedDraft.index)
     : [];
 
-  const status: "saved" | "dirty" | "saving" | "failed" = saving
-    ? "saving"
-    : saveFailure
-      ? "failed"
-      : dirty
-        ? "dirty"
-        : "saved";
+  const status = editorStatus({
+    saving,
+    failed: Boolean(saveFailure),
+    dirty,
+  });
 
   const summaryItems: {
     severity: "error" | "warning";
@@ -443,15 +456,12 @@ export function WorkflowEditor({
     left.severity === right.severity ? 0 : left.severity === "error" ? -1 : 1,
   );
 
-  const saveDisabledReason = saving
-    ? "Saving is already in progress."
-    : staleDocument
-      ? "Reload the latest document before saving."
-      : issueCounts.errors > 0
-        ? `Fix ${issueCounts.errors} validation error${issueCounts.errors === 1 ? "" : "s"} before saving.`
-        : !dirty
-          ? "There are no unsaved changes."
-          : null;
+  const saveDisabledReason = editorSaveDisabledReason({
+    saving,
+    stale: staleDocument,
+    errorCount: issueCounts.errors,
+    dirty,
+  });
 
   return (
     <section className="workflow-editor">
@@ -474,62 +484,6 @@ export function WorkflowEditor({
             )}
             {narrated > 0 && <> · {narrated} narrated</>}
           </p>
-        </div>
-        <div className="workflow-head-actions">
-          <span
-            className={`chip ${
-              status === "saved"
-                ? "chip-accent"
-                : status === "dirty"
-                  ? "chip-warn"
-                  : status === "failed"
-                    ? "chip-error"
-                    : ""
-            }`}
-            aria-live="polite"
-            role="status"
-          >
-            <Icon
-              name={
-                status === "saved"
-                  ? "check"
-                  : status === "dirty"
-                    ? "alert"
-                    : status === "failed"
-                      ? "alert"
-                      : "refresh"
-              }
-              size={12}
-            />
-            {status === "saved"
-              ? "Saved"
-              : status === "dirty"
-                ? "Unsaved changes"
-                : status === "saving"
-                  ? "Saving…"
-                  : "Save failed"}
-          </span>
-          <button
-            type="button"
-            className="btn btn-primary btn-small workflow-save-btn"
-            onClick={() => void save()}
-            disabled={saveDisabledReason !== null}
-            title={saveDisabledReason ?? "Save changes to workflow.yaml"}
-          >
-            <Icon name="check" size={14} />
-            {saving ? "Saving…" : "Save changes"}
-          </button>
-          {dirty && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-small workflow-revert-btn"
-              onClick={() => setConfirmRevertAll(true)}
-              disabled={saving}
-              title="Discard all unsaved workflow edits"
-            >
-              <Icon name="refresh" size={14} /> Revert all
-            </button>
-          )}
         </div>
       </header>
 
@@ -617,7 +571,7 @@ export function WorkflowEditor({
                   <button
                     type="button"
                     className="link-btn workflow-validation-link"
-                    onClick={() => setSelectedIndex(item.stepIndex as number)}
+                    onClick={() => selectStep(item.stepIndex as number)}
                   >
                     {item.label}
                   </button>
@@ -669,7 +623,7 @@ export function WorkflowEditor({
                     <button
                       type="button"
                       className={`workflow-node ${isSelected ? "is-selected" : ""}`}
-                      onClick={() => setSelectedIndex(step.index)}
+                      onClick={() => selectStep(step.index)}
                       aria-current={isSelected ? "true" : undefined}
                       title={`Step ${step.index} — ${step.action}`}
                     >
@@ -736,23 +690,36 @@ export function WorkflowEditor({
           </div>
 
           {selectedDraft && selectedEffective && (
-            <StepEditor
-              key={selectedDraft.index}
-              draft={selectedDraft}
-              effective={selectedEffective}
-              project={document.project}
-              total={steps.length}
-              backendIssues={selectedBackendIssues}
-              stepDirty={isStepDirty(
-                selectedDraft,
-                baselineSteps.find((step) => step.index === selectedDraft.index),
-              )}
-              onRevert={() => setConfirmRevertStep(selectedDraft.index)}
-              onChange={(patch) => patchStep(selectedDraft.index, patch)}
-            />
+            <div className="editor-inspector-anchor" ref={inspectorRef}>
+              <StepEditor
+                key={selectedDraft.index}
+                draft={selectedDraft}
+                effective={selectedEffective}
+                project={document.project}
+                total={steps.length}
+                backendIssues={selectedBackendIssues}
+                stepDirty={isStepDirty(
+                  selectedDraft,
+                  baselineSteps.find((step) => step.index === selectedDraft.index),
+                )}
+                onRevert={() => setConfirmRevertStep(selectedDraft.index)}
+                onChange={(patch) => patchStep(selectedDraft.index, patch)}
+              />
+            </div>
           )}
         </div>
       )}
+
+      <EditorActionBar
+        status={status}
+        dirty={dirty}
+        saving={saving}
+        saveDisabledReason={saveDisabledReason}
+        onSave={() => void save()}
+        onRevertAll={() => setConfirmRevertAll(true)}
+        saveTitle="Save changes to workflow.yaml"
+        revertTitle="Discard all unsaved workflow edits"
+      />
 
       {confirmReload && (
         <ConfirmDialog

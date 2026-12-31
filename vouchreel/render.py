@@ -34,6 +34,7 @@ from .camera import (  # noqa: F401  re-exported for backward compatibility
     zoom_expressions,
 )
 from .config import Branding, Card, Project
+from .fonts import font_file_candidates
 from .interfaces import CaptureResult
 
 
@@ -202,7 +203,9 @@ def ass_block(value: str) -> str:
 
 
 def font(branding: Branding, size: int, bold: bool = False):
-    candidates = [branding.font_file, f"{branding.font}{' Bold' if bold else ''}.ttf",
+    candidates = [branding.font_file,
+                  *font_file_candidates(branding.font, bold),
+                  f"{branding.font}{' Bold' if bold else ''}.ttf",
                   str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / ("arialbd.ttf" if bold else "arial.ttf")),
                   "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"]
     for candidate in candidates:

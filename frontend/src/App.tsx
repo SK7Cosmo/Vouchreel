@@ -19,24 +19,25 @@ export default function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [sectionId, setSectionId] = useState<SectionId>("overview");
   const [workflowDirty, setWorkflowDirty] = useState(false);
+  const [presentationDirty, setPresentationDirty] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const pendingNavigation = useRef<(() => void) | null>(null);
 
   /**
-   * Run a navigation action, first asking the user to confirm if the Workflow
-   * Editor holds unsaved changes. Only application-level navigation is
-   * guarded here; the editor owns its own save/discard confirmations.
+   * Run a navigation action, first asking the user to confirm if an editor
+   * holds unsaved changes. Only application-level navigation is guarded here;
+   * each editor owns its own save/discard confirmations.
    */
   const guardNavigation = useCallback(
     (action: () => void) => {
-      if (!workflowDirty) {
+      if (!workflowDirty && !presentationDirty) {
         action();
         return;
       }
       pendingNavigation.current = action;
       setLeaveConfirmOpen(true);
     },
-    [workflowDirty],
+    [workflowDirty, presentationDirty],
   );
 
   const confirmLeave = useCallback(() => {
@@ -44,6 +45,7 @@ export default function App() {
     pendingNavigation.current = null;
     setLeaveConfirmOpen(false);
     setWorkflowDirty(false);
+    setPresentationDirty(false);
     action?.();
   }, []);
 
@@ -65,6 +67,7 @@ export default function App() {
     setProject(next);
     setSectionId("overview");
     setWorkflowDirty(false);
+    setPresentationDirty(false);
     setView("workspace");
   }, []);
 
@@ -158,6 +161,8 @@ export default function App() {
     } finally {
       setProject(null);
       setSectionId("overview");
+      setWorkflowDirty(false);
+      setPresentationDirty(false);
       setView("dashboard");
       setBusy(false);
       void loadRecent();
@@ -284,8 +289,16 @@ export default function App() {
       <div className="shell-main">{children}</div>
       {leaveConfirmOpen && (
         <ConfirmDialog
-          title="Discard unsaved workflow changes?"
-          body="You have edits in the Workflow Editor that have not been saved to the project file. If you leave now, those changes will be lost."
+          title={
+            presentationDirty
+              ? "Discard unsaved presentation changes?"
+              : "Discard unsaved workflow changes?"
+          }
+          body={
+            presentationDirty
+              ? "You have edits in the Presentation Editor that have not been saved to the project file. If you leave now, those changes will be lost."
+              : "You have edits in the Workflow Editor that have not been saved to the project file. If you leave now, those changes will be lost."
+          }
           confirmLabel="Discard changes and leave"
           cancelLabel="Stay and continue editing"
           danger
@@ -315,6 +328,8 @@ export default function App() {
         busy={busy}
         onWorkflowDirtyChange={setWorkflowDirty}
         onWorkflowSaved={() => void refreshCurrentProject()}
+        onPresentationDirtyChange={setPresentationDirty}
+        onPresentationSaved={() => void refreshCurrentProject()}
       />,
     );
   }

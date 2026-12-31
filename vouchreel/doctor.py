@@ -392,7 +392,7 @@ def font_diagnostic(project: Project) -> Diagnostic:
                 f"Configured font file was not found: {path}; Pillow falls back to "
                 f"default metrics and libass uses the '{brand.font}' family, which "
                 "may be substituted.",
-                "Correct branding.font_file to point to a readable .ttf file, or "
+                "Correct branding.font_file to point to a readable .ttf/.otf file, or "
                 "remove it to use the default Arial family.",
             )
         try:
@@ -404,7 +404,7 @@ def font_diagnostic(project: Project) -> Diagnostic:
                 f"Configured font file could not be loaded ({path}): {error}; Pillow "
                 "falls back to default metrics and libass may substitute the "
                 f"'{brand.font}' family.",
-                "Use a valid .ttf font file in branding.font_file, or remove it to "
+                "Use a valid .ttf/.otf font file in branding.font_file, or remove it to "
                 "use the default Arial family.",
             )
         return Diagnostic(
@@ -427,8 +427,8 @@ def font_diagnostic(project: Project) -> Diagnostic:
             "Pillow uses its built-in default metrics and libass may substitute a "
             "system font.",
             "Install the configured font (Windows looks in %WINDIR%\\Fonts) or set "
-            "branding.font_file to a readable .ttf file; default Arial is available "
-            "on Windows 10/11.",
+            "branding.font_file to a readable .ttf/.otf file; default Arial is "
+            "available on Windows 10/11.",
         )
     resolved_path = Path(resolved)
     configured = _normalized(brand.font)
@@ -446,8 +446,8 @@ def font_diagnostic(project: Project) -> Diagnostic:
         f"Configured font family '{brand.font}' was not resolved; Pillow falls back "
         f"to '{resolved_path.name}' for metrics and libass may substitute a "
         "different system font.",
-        "Install the configured font or set branding.font_file to a readable .ttf "
-        "file; default Arial is available on Windows 10/11.",
+        "Install the configured font or set branding.font_file to a readable "
+        ".ttf/.otf file; default Arial is available on Windows 10/11.",
     )
 
 

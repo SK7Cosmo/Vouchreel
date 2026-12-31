@@ -211,11 +211,70 @@ def test_jobs_endpoints_require_auth_and_report_empty_registry(app):
 
 
 def test_dialog_endpoints_use_injected_callbacks(app):
-    app.configure_dialogs(folder=lambda: "C:/chosen", project=lambda: "C:/chosen/workflow.yaml")
+    app.configure_dialogs(
+        folder=lambda: "C:/chosen",
+        project=lambda: "C:/chosen/workflow.yaml",
+        font=lambda: "C:/chosen/font.ttf",
+    )
     status, _, payload = request(app, "POST", "/api/dialogs/folder", body={})
     assert status == 200 and payload == {"path": "C:/chosen"}
     status, _, payload = request(app, "POST", "/api/dialogs/project", body={})
     assert status == 200 and payload == {"path": "C:/chosen/workflow.yaml"}
+    status, _, payload = request(app, "POST", "/api/dialogs/font", body={})
+    assert status == 200 and payload == {"path": "C:/chosen/font.ttf"}
+
+
+def test_font_upload_endpoint_requires_open_project(app):
+    status, _, payload = request(
+        app, "POST", "/api/projects/branding/font", body={"path": "C:/chosen/font.ttf"}
+    )
+    assert status == 409
+    assert payload["error"]["code"] == "no_project"
+
+    status, _, payload = request(
+        app, "POST", "/api/projects/branding/font", body={"path": 123}
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_request"
+
+
+def test_font_upload_endpoint_copies_and_saves_relative_reference(app, tmp_path):
+    source = Path("C:/Windows/Fonts/arial.ttf")
+    if not source.is_file():
+        pytest.skip("no Windows Arial font available for API upload test")
+    parent = tmp_path / "Projects"
+    parent.mkdir()
+    status, _, _ = request(
+        app, "POST", "/api/projects/create", body={"name": "Font API", "parent": str(parent)}
+    )
+    assert status == 200
+    status, _, payload = request(app, "GET", "/api/projects/document")
+    assert status == 200
+    document = payload["document"]
+    project_dir = Path(document["directory"])
+
+    status, _, payload = request(
+        app, "POST", "/api/projects/branding/font", body={"path": str(source)}
+    )
+    assert status == 200
+    stored = payload["font"]
+    assert stored["path"] == "fonts/arial.ttf"
+    assert (project_dir / stored["path"]).read_bytes() == source.read_bytes()
+
+    status, _, payload = request(
+        app,
+        "POST",
+        "/api/projects/branding",
+        body={
+            "documentSha256": document["sha256"],
+            "values": {"font": "Arial", "font_file": stored["path"]},
+        },
+    )
+    assert status == 200
+    assert payload["document"]["project"]["branding"]["fontFile"] == "fonts/arial.ttf"
+    assert (project_dir / "workflow.yaml").read_text(encoding="utf-8").count(
+        "fonts/arial.ttf"
+    ) == 1
 
 
 def test_static_frontend_serves_bootstrap_and_blocks_traversal(tmp_path):

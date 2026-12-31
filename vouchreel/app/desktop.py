@@ -55,6 +55,14 @@ def run_desktop(*, debug: bool = False) -> int:
                     "All files (*.*)",
                 ),
             ),
+            font=lambda: choose(
+                webview.OPEN_DIALOG,
+                (
+                    "TrueType / OpenType font (*.ttf;*.otf)",
+                    "TrueType font (*.ttf)",
+                    "OpenType font (*.otf)",
+                ),
+            ),
         )
 
         def on_closed():

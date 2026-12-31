@@ -4,6 +4,7 @@ import type {
   ProjectDetail,
   ProjectPreview,
   RecentProject,
+  StoredFont,
   WorkflowDocument,
 } from "./types";
 
@@ -131,11 +132,31 @@ export const api = {
       method: "POST",
       body: { patch, documentSha256 },
     }),
+  // Branding edits are saved to the sidecar file when one is referenced, or
+  // to the inline branding mapping otherwise.
+  updateBranding: (
+    values: Record<string, unknown>,
+    documentSha256?: string,
+    brandingSha256?: string,
+  ) =>
+    call<{ document: WorkflowDocument }>("/api/projects/branding", {
+      method: "POST",
+      body: { values, documentSha256, brandingSha256 },
+    }),
+  // Copies a picked .ttf/.otf font into the open project's fonts/ directory
+  // and returns its project-relative reference.
+  uploadFont: (path: string) =>
+    call<{ font: StoredFont }>("/api/projects/branding/font", {
+      method: "POST",
+      body: { path },
+    }),
   close: () => call<{ project: null }>("/api/projects/close", { method: "POST" }),
   chooseFolder: () =>
     call<{ path: string | null }>("/api/dialogs/folder", { method: "POST" }),
   chooseProject: () =>
     call<{ path: string | null }>("/api/dialogs/project", { method: "POST" }),
+  chooseFont: () =>
+    call<{ path: string | null }>("/api/dialogs/font", { method: "POST" }),
   jobs: () => call<{ jobs: JobSummary[] }>("/api/jobs"),
 };
 

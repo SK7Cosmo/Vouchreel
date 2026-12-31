@@ -105,7 +105,10 @@ export interface WorkflowProjectSettings {
     background: string;
     foreground: string;
     font: string;
+    fontFile: string;
     hasFontFile: boolean;
+    supportedFonts: string[];
+    systemDefaultFont: string;
   };
   opening: WorkflowCard;
   closing: WorkflowCard;
@@ -119,6 +122,12 @@ export interface WorkflowDocument {
   yamlName: string;
   sha256: string;
   project: WorkflowProjectSettings;
+  /** Where the effective branding values come from. */
+  brandingSource: {
+    kind: "inline" | "sidecar";
+    file: string | null;
+    sha256: string | null;
+  };
   workflow: WorkflowStepDetail[];
   /** Raw YAML mapping exactly as stored; edited copies are round-tripped. */
   source: Record<string, unknown>;
@@ -141,6 +150,13 @@ export interface ProjectDetail {
     foreground: string;
   };
   validation: { valid: boolean; problems: string[] };
+}
+
+export interface StoredFont {
+  /** Project-relative reference, e.g. fonts/MyFont.ttf. */
+  path: string;
+  name: string;
+  originalName: string;
 }
 
 export interface ProjectPreview {

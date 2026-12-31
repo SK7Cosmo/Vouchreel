@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import Action, Annotation, Assertion, CaptionCue, Project
+from ..fonts import SUPPORTED_FONTS, SYSTEM_DEFAULT_FONT
 
 
 def _cue(value: CaptionCue) -> dict[str, Any]:
@@ -65,7 +66,10 @@ def _step(index: int, action: Action) -> dict[str, Any]:
     }
 
 
-def _project(project: Project) -> dict[str, Any]:
+def _project(
+    project: Project, branding_raw: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    raw_branding = branding_raw if isinstance(branding_raw, dict) else {}
     return {
         "url": project.url,
         "browserChannel": project.browser_channel,
@@ -101,7 +105,14 @@ def _project(project: Project) -> dict[str, Any]:
             "background": project.branding.background,
             "foreground": project.branding.foreground,
             "font": project.branding.font,
+            # The raw configured path (relative for sidecars); the resolved
+            # absolute path is intentionally not exposed to the editor.
+            "fontFile": raw_branding.get("font_file")
+            if isinstance(raw_branding.get("font_file"), str)
+            else "",
             "hasFontFile": bool(project.branding.font_file),
+            "supportedFonts": list(SUPPORTED_FONTS),
+            "systemDefaultFont": SYSTEM_DEFAULT_FONT,
         },
         "opening": {
             "eyebrow": project.opening.eyebrow,
@@ -125,6 +136,8 @@ def build_workflow_document(
     project: Project,
     source: dict[str, Any],
     sha256: str,
+    branding_raw: dict[str, Any] | None = None,
+    branding_source: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the typed Workflow Editor read model for one project.
 
@@ -139,7 +152,9 @@ def build_workflow_document(
         "directory": str(path.parent),
         "yamlName": path.name,
         "sha256": sha256,
-        "project": _project(project),
+        "project": _project(project, branding_raw),
+        "brandingSource": branding_source
+        or {"kind": "inline", "file": None, "sha256": None},
         "workflow": [_step(index, action) for index, action in enumerate(project.workflow, 1)],
         "source": source,
     }

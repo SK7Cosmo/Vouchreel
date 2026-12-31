@@ -14,6 +14,8 @@ import {
   serializeDraft,
   mapBackendValidationErrors,
 } from "../src/screens/workflowDraft";
+import { inspectorNeedsScroll } from "../src/screens/inspectorScroll";
+import { editorSaveDisabledReason, editorStatus } from "../src/screens/editorChrome";
 
 function assert(condition: unknown, label: string): void {
   if (!condition) throw new Error(`FAILED: ${label}`);
@@ -243,6 +245,39 @@ function main(): void {
     errors: [{ loc: ["workflow", 1, "pause"], message: "too big" }],
   });
   assert(mapped[0].stepIndex === 2 && mapped[0].field === "pause", "backend mapping");
+
+  /* F. Shared inspector scrolling and sticky action bar state ------ */
+
+  assert(
+    inspectorNeedsScroll({ top: 120, bottom: 800 }, 900) === false,
+    "visible step inspector does not scroll",
+  );
+  assert(
+    inspectorNeedsScroll({ top: -10, bottom: 600 }, 900) === true,
+    "step inspector above viewport scrolls",
+  );
+  assert(
+    inspectorNeedsScroll({ top: 780, bottom: 1400 }, 900) === true,
+    "step inspector near bottom action bar scrolls",
+  );
+  assert(
+    editorStatus({ saving: false, failed: false, dirty: false }) === "saved" &&
+      editorStatus({ saving: false, failed: false, dirty: true }) === "dirty" &&
+      editorStatus({ saving: true, failed: false, dirty: true }) === "saving" &&
+      editorStatus({ saving: false, failed: true, dirty: true }) === "failed",
+    "workflow editor status covers saved, dirty, saving and failed",
+  );
+  assert(
+    editorSaveDisabledReason({ saving: false, stale: false, errorCount: 0, dirty: false }) !==
+      null &&
+      editorSaveDisabledReason({ saving: false, stale: false, errorCount: 0, dirty: true }) ===
+        null &&
+      editorSaveDisabledReason({ saving: false, stale: false, errorCount: 1, dirty: true }) !==
+        null &&
+      editorSaveDisabledReason({ saving: false, stale: true, errorCount: 0, dirty: true }) !==
+        null,
+    "workflow action bar disables save when clean, invalid or stale",
+  );
 
   console.log("ALL WORKFLOW DRAFT CHECKS PASSED");
 }
