@@ -4,6 +4,7 @@ import type {
   ProjectDetail,
   ProjectPreview,
   RecentProject,
+  WorkflowDocument,
 } from "./types";
 
 declare global {
@@ -15,12 +16,19 @@ declare global {
 export class ApiError extends Error {
   code: string;
   status: number;
+  details: Record<string, unknown>;
 
-  constructor(message: string, code: string, status: number) {
+  constructor(
+    message: string,
+    code: string,
+    status: number,
+    details: Record<string, unknown> = {},
+  ) {
     super(message);
     this.name = "ApiError";
     this.code = code;
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -71,8 +79,11 @@ async function call<T>(
     payload = null;
   }
   if (!response.ok) {
-    const error = (payload as { error?: { code?: string; message?: string } } | null)
-      ?.error;
+    const error = (
+      payload as {
+        error?: { code?: string; message?: string; details?: Record<string, unknown> };
+      } | null
+    )?.error;
     if (response.status === 401) {
       throw new ApiError(
         "Vouchreel's local session could not be authenticated. Restart the application.",
@@ -84,6 +95,7 @@ async function call<T>(
       error?.message || "The request could not be completed.",
       error?.code || "request_failed",
       response.status,
+      error?.details && typeof error.details === "object" ? error.details : {},
     );
   }
   return payload as T;
@@ -107,6 +119,17 @@ export const api = {
     call<{ project: ProjectDetail }>("/api/projects/open", {
       method: "POST",
       body: { path },
+    }),
+  document: () =>
+    call<{ document: WorkflowDocument | null }>("/api/projects/document"),
+  // Typed contract for the validated document update (GUI-02.4 save flow).
+  updateDocument: (
+    patch: Record<string, unknown>,
+    documentSha256?: string,
+  ) =>
+    call<{ document: WorkflowDocument }>("/api/projects/update", {
+      method: "POST",
+      body: { patch, documentSha256 },
     }),
   close: () => call<{ project: null }>("/api/projects/close", { method: "POST" }),
   chooseFolder: () =>

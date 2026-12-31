@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "check:workflow-draft": "node scripts/check-workflow-draft.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

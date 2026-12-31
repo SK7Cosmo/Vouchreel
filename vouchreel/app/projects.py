@@ -22,10 +22,13 @@ from .persistence import (
     PROJECT_FILENAME,
     atomic_write_text,
     create_project_file,
+    document_sha256,
     project_name_from_path,
     read_project_document,
     resolve_project_file,
+    update_project_document,
 )
+from .workflow import build_workflow_document
 
 RECENT_FILE_NAME = "recent-projects.json"
 MAX_RECENT = 12
@@ -243,6 +246,54 @@ class ProjectService:
             if self._session is None:
                 return None
             return self._detail(self._session)
+
+    # ------------------------------------------------------------------
+    # Workflow editor document (GUI-02)
+    # ------------------------------------------------------------------
+
+    def current_document(self) -> dict[str, Any] | None:
+        """Return the Workflow Editor read model for the active project."""
+        with self._lock:
+            if self._session is None:
+                return None
+            return self._document(self._session)
+
+    def update_document(
+        self, patch: dict[str, Any], expected_sha256: str | None = None
+    ) -> dict[str, Any]:
+        """Apply a validated, path-preserving patch to the active project.
+
+        ``patch`` is merged into the raw YAML document by the existing
+        :func:`persistence.update_project_document`; fields not present in the
+        patch (including fields the GUI does not edit) are preserved verbatim.
+        When ``expected_sha256`` is supplied it must match the current file —
+        otherwise the save is refused as a stale-document conflict. The
+        session is reloaded from disk after a successful write so the returned
+        read model is the saved state, not the pre-edit state.
+        """
+        with self._lock:
+            session = self._session
+            if session is None:
+                raise ConflictError("no project is open", code="no_project")
+            if expected_sha256 is not None and expected_sha256 != document_sha256(
+                session.path
+            ):
+                raise ConflictError(
+                    "the project file changed on disk since it was loaded; reopen the project",
+                    code="stale_document",
+                )
+            update_project_document(session.path, patch)
+            self._open_file(session.path)
+            return self._document(self._session)
+
+    def _document(self, session: ProjectSession) -> dict[str, Any]:
+        return build_workflow_document(
+            path=session.path,
+            name=session.name,
+            project=session.project,
+            source=session.document,
+            sha256=document_sha256(session.path),
+        )
 
     # ------------------------------------------------------------------
     # Read model
