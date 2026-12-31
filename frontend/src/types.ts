@@ -167,6 +167,114 @@ export interface ProjectPreview {
   problems: string[];
 }
 
+/** Closed report-level statuses from vouchreel.verification.REPORT_STATUSES. */
+export type VerificationStatus =
+  | "PASS"
+  | "FAIL"
+  | "UNVERIFIED"
+  | "OBSERVED"
+  | "NOT_ASSERTED";
+
+/**
+ * Field names below mirror verification-report.json exactly (snake_case):
+ * the API copies the engine's report verbatim rather than re-mapping it.
+ */
+export interface VerificationEventRef {
+  event_index: number;
+  kind: string | null;
+  time: number | null;
+  step: number | null;
+  role: string;
+}
+
+export interface VerificationActual {
+  field: string;
+  value: unknown;
+}
+
+export interface VerificationAssertionEvidence {
+  actual_available: boolean;
+  unavailable_reason: string | null;
+  observation_source: string | null;
+  target_present: boolean | null;
+  outcome_id: string;
+  keyframe: string | null;
+  event_refs: VerificationEventRef[];
+}
+
+export interface VerificationAssertionResult {
+  id: string;
+  index: number;
+  kind: string;
+  selector: string | null;
+  expected: string | null;
+  status: VerificationStatus;
+  reason: string;
+  raw_status: string | null;
+  raw_reason: string | null;
+  duration_ms: number | null;
+  actual: VerificationActual | null;
+  evidence: VerificationAssertionEvidence;
+}
+
+export interface VerificationStepEvidence {
+  outcome_id: string;
+  contradictions: Record<string, unknown>[];
+  unverified_changes: unknown[];
+  warnings: unknown[];
+  stability: Record<string, unknown> | null;
+  url: { before: string | null; after: string | null } | null;
+  keyframe: string | null;
+  event_refs: VerificationEventRef[];
+}
+
+export interface VerificationStepResult {
+  step: number;
+  action: string;
+  status: VerificationStatus;
+  reason: string;
+  raw_status: string | null;
+  raw_reason: string | null;
+  assertions: VerificationAssertionResult[];
+  evidence: VerificationStepEvidence;
+}
+
+/** Shape of verification-report.json (schema 1), copied verbatim by the API. */
+export interface VerificationReport {
+  schema: number;
+  project: { source: string | null; url: string | null; sha256: string };
+  events: {
+    count: number;
+    capture_complete: boolean;
+    capture_meta: Record<string, unknown> | null;
+  };
+  execution: {
+    stopped: boolean;
+    step: number | null;
+    error: { category: string | null; reason: string | null } | null;
+  };
+  summary: {
+    status: VerificationStatus;
+    reason: string;
+    has_assertions: boolean;
+    steps: { total: number; passed: number; failed: number; unverified: number; observed: number };
+    assertions: { total: number; passed: number; failed: number; unverified: number };
+  };
+  steps: VerificationStepResult[];
+  warnings: string[];
+}
+
+/** Response of GET /api/projects/verification. */
+export interface VerificationLatest {
+  available: boolean;
+  runId: string | null;
+  /** Project-relative path of the report file, when available. */
+  reportPath: string | null;
+  /** Whether the report's project hash matches the currently loaded project. */
+  matchesCurrentProject: boolean | null;
+  report: VerificationReport | null;
+}
+
 export interface JobSummary {
   id: string;
   kind: string;

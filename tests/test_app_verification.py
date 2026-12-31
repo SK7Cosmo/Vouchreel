@@ -1,0 +1,213 @@
+"""GUI-04.1 verification workspace: run lifecycle and report read model."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from vouchreel.app.runtime import Application
+from vouchreel.config import load_project
+from vouchreel.verification import build_verification_report, write_verification_report
+
+
+def request(application, method, path, body=None):
+    connection = http.client.HTTPConnection("127.0.0.1", application.api.port, timeout=10)
+    headers = {"Authorization": f"Bearer {application.token}"}
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body)
+    connection.request(method, path, body=data, headers=headers)
+    response = connection.getresponse()
+    payload = json.loads(response.read().decode("utf-8"))
+    connection.close()
+    return response.status, payload
+
+
+def empty_events_runner(project_path, output_dir):
+    """Fake capture: reuse the real report builder over zero events.
+
+    The resulting report is honestly UNVERIFIED (no evidence was recorded);
+    no browser runs and no result is manufactured beyond what the builder
+    derives from the (empty) event list.
+    """
+    project = load_project(Path(project_path))
+    report = build_verification_report(project, [], source=str(project_path))
+    write_verification_report(report, Path(output_dir) / "verification-report.json")
+    return report
+
+
+@pytest.fixture
+def gui(tmp_path):
+    parent = tmp_path / "Projects"
+    parent.mkdir()
+    application = Application(
+        recent_path=tmp_path / "state" / "recent.json",
+        static_dir=tmp_path / "static",
+        verification_runner=empty_events_runner,
+    )
+    application.start()
+    status, payload = request(
+        application, "POST", "/api/projects/create",
+        {"name": "Verify Demo", "parent": str(parent)},
+    )
+    assert status == 200
+    application.project_dir = Path(payload["project"]["directory"])
+    try:
+        yield application
+    finally:
+        application.shutdown()
+
+
+def wait_for_job(application, job_id, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status, payload = request(application, "GET", f"/api/jobs/{job_id}")
+        assert status == 200
+        job = payload["job"]
+        if job["state"] in {"succeeded", "failed", "cancelled"}:
+            return job
+        time.sleep(0.05)
+    raise AssertionError(f"job {job_id} did not finish")
+
+
+def test_verification_requires_open_project(tmp_path):
+    application = Application(
+        recent_path=tmp_path / "r.json", static_dir=tmp_path / "s",
+        verification_runner=empty_events_runner,
+    )
+    application.start()
+    try:
+        status, payload = request(application, "GET", "/api/projects/verification")
+        assert status == 409 and payload["error"]["code"] == "no_project"
+        status, payload = request(
+            application, "POST", "/api/projects/verification/run", {}
+        )
+        assert status == 409 and payload["error"]["code"] == "no_project"
+    finally:
+        application.shutdown()
+
+
+def test_no_report_yet_is_available_false(gui):
+    status, payload = request(gui, "GET", "/api/projects/verification")
+    assert status == 200
+    result = payload["verification"]
+    assert result["available"] is False
+    assert result["report"] is None
+    assert result["matchesCurrentProject"] is None
+
+
+def test_run_produces_report_read_back_verbatim(gui):
+    status, payload = request(gui, "POST", "/api/projects/verification/run", {})
+    assert status == 200
+    job = payload["job"]
+    assert job["kind"] == "verification"
+    assert job["cancellable"] is False
+
+    finished = wait_for_job(gui, job["id"])
+    assert finished["state"] == "succeeded", finished
+
+    status, payload = request(gui, "GET", "/api/projects/verification")
+    assert status == 200
+    result = payload["verification"]
+    assert result["available"] is True
+    assert result["runId"].startswith("run-")
+    assert result["reportPath"].endswith("verification-report.json")
+    assert result["matchesCurrentProject"] is True
+
+    report = result["report"]
+    # Zero recorded events: the builder's own verdict, shown as-is.
+    assert report["summary"]["status"] == "UNVERIFIED"
+    assert report["events"]["count"] == 0
+    on_disk = json.loads(
+        (gui.project_dir / result["reportPath"]).read_text(encoding="utf-8")
+    )
+    assert report == on_disk
+
+    # A second run gets a fresh directory; the first report is kept.
+    status, payload = request(gui, "POST", "/api/projects/verification/run", {})
+    assert status == 200
+    wait_for_job(gui, payload["job"]["id"])
+    runs = sorted((gui.project_dir / "output" / "verification").glob("run-*"))
+    assert len(runs) == 2
+    assert all((run / "verification-report.json").is_file() for run in runs)
+
+
+def test_report_becomes_stale_after_project_edit(gui):
+    status, payload = request(gui, "POST", "/api/projects/verification/run", {})
+    wait_for_job(gui, payload["job"]["id"])
+
+    status, payload = request(gui, "GET", "/api/projects/document")
+    document = payload["document"]
+    workflow = document["source"]["workflow"]
+    workflow[0] = {**workflow[0], "caption": "Changed after the run"}
+    status, _ = request(
+        gui, "POST", "/api/projects/update",
+        {"documentSha256": document["sha256"], "patch": {"workflow": workflow}},
+    )
+    assert status == 200
+
+    status, payload = request(gui, "GET", "/api/projects/verification")
+    assert payload["verification"]["available"] is True
+    assert payload["verification"]["matchesCurrentProject"] is False
+
+
+def test_invalid_report_file_is_reported_not_served(gui):
+    bad_dir = gui.project_dir / "output" / "verification" / "run-bad"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "verification-report.json").write_text(
+        json.dumps({"not": "a verification report"}), encoding="utf-8"
+    )
+    status, payload = request(gui, "GET", "/api/projects/verification")
+    assert status == 500
+    assert payload["error"]["code"] == "verification_report_invalid"
+
+
+def test_concurrent_run_is_refused_and_failure_is_safe(tmp_path):
+    parent = tmp_path / "Projects"
+    parent.mkdir()
+    gate = threading.Event()
+
+    def blocking_runner(project_path, output_dir):
+        assert gate.wait(timeout=10)
+        raise RuntimeError("secret-token-123 should never reach the API")
+
+    application = Application(
+        recent_path=tmp_path / "r.json", static_dir=tmp_path / "s",
+        verification_runner=blocking_runner,
+    )
+    application.start()
+    try:
+        status, _ = request(
+            application, "POST", "/api/projects/create",
+            {"name": "Slow Demo", "parent": str(parent)},
+        )
+        assert status == 200
+        status, payload = request(
+            application, "POST", "/api/projects/verification/run", {}
+        )
+        assert status == 200
+        job_id = payload["job"]["id"]
+
+        status, payload = request(
+            application, "POST", "/api/projects/verification/run", {}
+        )
+        assert status == 409
+        assert payload["error"]["code"] == "verification_already_running"
+
+        gate.set()
+        finished = wait_for_job(application, job_id)
+        assert finished["state"] == "failed"
+        assert finished["error"]["code"] == "verification_failed"
+        assert "secret-token-123" not in json.dumps(finished)
+
+        status, payload = request(application, "GET", "/api/projects/verification")
+        assert payload["verification"]["available"] is False
+    finally:
+        gate.set()
+        application.shutdown()

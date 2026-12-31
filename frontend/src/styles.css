@@ -35,6 +35,8 @@
   --shadow: 0 24px 60px -40px rgba(0, 0, 0, 0.9);
   --shadow-card: 0 18px 44px -32px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  /* Shared layout convention: sticky side panels clear the workspace header. */
+  --workspace-sticky-offset: 70px;
 }
 
 * {
@@ -1112,18 +1114,13 @@ a:focus-visible {
 .breadcrumbs {
   display: flex;
   align-items: center;
-  gap: 7px;
+  min-width: 0;
   font-size: 12px;
   color: var(--dim);
 }
 
 .breadcrumbs .icon {
   color: var(--dim);
-}
-
-.crumb-current {
-  color: var(--text);
-  font-weight: 600;
 }
 
 .workspace-top-meta {
@@ -1216,6 +1213,8 @@ a:focus-visible {
   list-style: none;
   margin: 0;
   padding: 0;
+  max-height: min(52vh, 440px);
+  scroll-padding-block: 6px;
 }
 
 .workflow-row {
@@ -1935,6 +1934,83 @@ a:focus-visible {
   align-self: start;
 }
 
+.recent-toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.recent-filter-field {
+  position: relative;
+  display: flex;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.recent-filter-input {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 34px 9px 12px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+.recent-filter-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.recent-filter-clear {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  width: 26px;
+  height: 26px;
+  transform: translateY(-50%);
+}
+
+.recent-filter-select {
+  flex: 0 1 auto;
+  padding: 9px 28px 9px 12px;
+  font-size: 13px;
+  border-radius: 10px;
+  min-width: 140px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) 50%,
+    calc(100% - 10px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+.recent-library-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+}
+
+.recent-list {
+  max-height: min(52vh, 440px);
+  scroll-padding-block: 6px;
+}
+
+.recent-no-match {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 18px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+}
+
 .recent-avatar {
   width: 40px;
   height: 40px;
@@ -2331,7 +2407,7 @@ a:focus-visible {
 
 .workflow-pipeline-card {
   position: sticky;
-  top: 16px;
+  top: var(--workspace-sticky-offset);
 }
 
 .workflow-pipeline {
@@ -2343,6 +2419,7 @@ a:focus-visible {
   max-height: min(62vh, 560px);
   overflow-y: auto;
   scrollbar-width: thin;
+  scroll-padding-block: 8px;
 }
 
 .workflow-pipeline-item {
@@ -2717,10 +2794,12 @@ a:focus-visible {
 .workflow-validation-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 4px 0 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: min(32vh, 280px);
+  scroll-padding-block: 6px;
 }
 
 .workflow-validation-item {
@@ -2925,6 +3004,7 @@ a:focus-visible {
   overflow-x: auto;
   padding-bottom: 4px;
   scrollbar-width: thin;
+  scroll-padding-inline: 8px;
 }
 
 .presentation-timeline-track {
@@ -3006,6 +3086,7 @@ a:focus-visible {
   max-height: min(66vh, 640px);
   overflow-y: auto;
   scrollbar-width: thin;
+  scroll-padding-block: 8px;
 }
 
 .presentation-story-item {
@@ -3145,10 +3226,12 @@ a:focus-visible {
 .presentation-item-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 4px 0 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  max-height: min(52vh, 480px);
+  scroll-padding-block: 8px;
 }
 
 .presentation-item-card {
@@ -3429,6 +3512,26 @@ a:focus-visible {
   flex-wrap: wrap;
 }
 
+/* --------------------------------------------------- Shared layout conventions */
+
+/*
+ * Bounded collections (workflow steps, storyboard scenes, verification steps,
+ * dashboard projects) opt into independent scrolling with these utilities and
+ * set their own max-height where the context calls for it. Short collections
+ * stay natural because a max-height only activates scrolling once exceeded.
+ */
+.scroll-collection {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.scroll-collection-x {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
 /* --------------------------------------------------- Shared editor chrome */
 
 .editor-inspector-anchor {
@@ -3519,4 +3622,650 @@ a:focus-visible {
   .presentation-settings-head h2 {
     font-size: 24px;
   }
+}
+
+/* ---------------------------------------------------------- Verification */
+
+.verification-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.verif-head {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.verif-head-copy {
+  min-width: 0;
+  max-width: 760px;
+}
+
+.verif-lede {
+  color: var(--muted);
+  margin-top: 8px;
+  max-width: 68ch;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.verif-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.verif-actions .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+
+.verif-banner {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.verif-banner-info { border-color: rgba(124, 199, 255, 0.35); background: rgba(124, 199, 255, 0.07); }
+.verif-banner-warn { border-color: rgba(255, 184, 107, 0.4); background: rgba(255, 184, 107, 0.08); color: var(--amber); }
+.verif-banner-error { border-color: rgba(255, 138, 138, 0.4); background: rgba(255, 138, 138, 0.08); color: var(--danger); align-items: flex-start; }
+.verif-banner strong { color: var(--text); }
+.verif-banner-copy { flex: 1; min-width: 0; }
+.verif-banner-action { flex-shrink: 0; }
+
+.verif-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  line-height: 1.5;
+}
+
+.verif-pass { color: var(--accent); border-color: rgba(79, 232, 184, 0.42); background: rgba(79, 232, 184, 0.1); }
+.verif-fail { color: var(--danger); border-color: rgba(255, 138, 138, 0.48); background: rgba(255, 138, 138, 0.11); }
+.verif-unverified { color: var(--amber); border-color: rgba(255, 184, 107, 0.48); background: rgba(255, 184, 107, 0.09); }
+.verif-observed { color: var(--sky); border-color: rgba(124, 199, 255, 0.42); background: rgba(124, 199, 255, 0.08); }
+.verif-notasserted { color: var(--muted); border-style: dashed; border-color: var(--line-strong); background: transparent; }
+
+/* Overview: overall outcome dominates, then assertions, steps, run. */
+.verif-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.verif-overview-statusline {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.verif-overview-chip {
+  font-size: 14px;
+  padding: 6px 16px;
+  letter-spacing: 0.07em;
+}
+
+.verif-overview-message {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.verif-overview-facts {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr;
+  gap: 16px;
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.verif-fact {
+  min-width: 0;
+}
+
+.verif-fact dt {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.verif-fact dd {
+  margin: 4px 0 4px;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.verif-fact-assertions dd { font-size: 34px; }
+
+.verif-fact-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.verif-fact-run dd {
+  font-size: 18px;
+  font-weight: 600;
+  margin-top: 9px;
+}
+
+.verif-fact-run .verif-fact-detail { color: var(--dim); font-size: 11.5px; }
+
+.verif-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-left: 6px;
+}
+.verif-dot:first-child { margin-left: 0; }
+.verif-dot-pass { background: var(--accent); }
+.verif-dot-fail { background: var(--danger); }
+.verif-dot-unverified { background: var(--amber); }
+
+/* Shared two-level evidence disclosure. */
+.verif-tech {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 12px;
+}
+
+.verif-tech summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  list-style-position: outside;
+  margin-left: 14px;
+}
+
+.verif-tech summary:hover { color: var(--text); }
+.verif-tech[open] summary { color: var(--text); margin-bottom: 10px; }
+
+.verif-tech-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.verif-tech-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 170px) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.verif-tech-label {
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding-top: 2px;
+}
+
+.verif-tech-value { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+
+.verif-raw {
+  margin: 0;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-x: auto;
+  max-width: 100%;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Report-level raw JSON sits in page flow (not inside the evidence scroll
+ * panel), so keep its expansion bounded rather than stretching the page. */
+.verif-overview .verif-raw {
+  max-height: 300px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.verif-event-refs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.verif-report-tech { margin-top: 0; }
+
+/* Checklist + evidence layout. */
+.verif-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.verif-checklist {
+  position: sticky;
+  top: var(--workspace-sticky-offset);
+}
+
+.verif-step-scroll {
+  max-height: min(62vh, 580px);
+  padding-right: 4px;
+  scroll-padding-block: 8px;
+}
+
+.verif-step-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.verif-step-item { position: relative; }
+
+.verif-step-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  border-left: 3px solid transparent;
+  background: rgba(255, 255, 255, 0.018);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.verif-step-row:hover { background: rgba(255, 255, 255, 0.045); }
+
+.verif-step-row.is-selected {
+  background: var(--accent-soft);
+  border-color: rgba(79, 232, 184, 0.34);
+  border-left-color: var(--accent);
+}
+
+.verif-step-row.is-selected .verif-step-index { color: var(--accent); }
+
+.verif-step-index {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--dim);
+  flex-shrink: 0;
+}
+
+.verif-step-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+
+.verif-step-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.verif-step-action {
+  font-size: 10.5px;
+  color: var(--dim);
+  font-weight: 500;
+}
+
+.verif-step-sub { font-size: 12px; color: var(--muted); }
+
+.verif-checklist-note {
+  font-size: 12px;
+  margin-top: 12px;
+}
+
+/* Collapsible assertion group inside each checklist step. */
+.verif-step-assertions {
+  margin: 4px 0 2px 12px;
+  padding-left: 11px;
+  border-left: 1px solid var(--line);
+}
+
+.verif-step-assertions summary {
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+  list-style: none;
+}
+
+.verif-step-assertions summary::-webkit-details-marker { display: none; }
+
+.verif-step-assertions summary::before {
+  content: "▸";
+  color: var(--dim);
+  font-size: 10px;
+  margin-right: 4px;
+}
+
+.verif-step-assertions[open] summary::before { content: "▾"; }
+
+.verif-step-assertions summary:hover { color: var(--text); }
+
+.verif-step-assertions-label {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.verif-step-assertions-counts {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--dim);
+}
+
+.verif-step-assertion-list {
+  list-style: none;
+  margin: 2px 0 4px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.verif-step-assertion-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.14s ease;
+}
+
+.verif-step-assertion-row:hover { background: rgba(255, 255, 255, 0.05); }
+
+.verif-step-assertion-main {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.verif-step-assertion-selector {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.verif-step-assertion-row .verif-chip {
+  font-size: 9px;
+  padding: 1px 7px;
+}
+
+.verif-detail-anchor { min-width: 0; }
+
+.verif-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: min(74vh, 820px);
+  scroll-padding-block: 8px;
+}
+
+.verif-detail-head { margin-bottom: 10px; }
+
+.verif-step-outcome-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.verif-step-outcome {
+  font-size: 14px;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.verif-workflow-link { flex-shrink: 0; padding-top: 2px; }
+
+.verif-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+
+.verif-section-head h3,
+.verif-recorded h3 {
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.verif-section-meta { font-size: 11.5px; font-family: var(--font-mono); }
+
+.verif-assertion-list {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.verif-assertion {
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.verif-assertion.is-pass { border-left-color: rgba(79, 232, 184, 0.5); }
+.verif-assertion.is-fail { border-left-color: rgba(255, 138, 138, 0.6); background: rgba(255, 138, 138, 0.035); }
+.verif-assertion.is-unverified { border-left-color: rgba(255, 184, 107, 0.55); }
+
+.verif-assertion-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.verif-assertion-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+
+.verif-assertion-kind {
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.verif-assertion-selector { font-size: 12px; color: var(--text); }
+
+.verif-assertion-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.verif-assertion-facts dt {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.verif-assertion-facts dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.verif-assertion-meaning {
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.verif-assertion-action { margin-top: 8px; }
+
+.verif-assertion-tech { margin-top: 9px; padding-top: 8px; }
+.verif-assertion-tech summary,
+.verif-step-tech summary,
+.verif-report-tech summary { font-size: 11.5px; }
+
+.verif-recorded {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.verif-recorded-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 26px;
+  margin: 9px 0 0;
+}
+
+.verif-recorded-facts dt {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.verif-recorded-facts dd { margin: 2px 0 0; font-size: 12.5px; color: var(--text); }
+
+.verif-empty { text-align: left; }
+
+/* Breadcrumbs: shared workspace header. */
+.breadcrumb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.breadcrumb-item { display: inline-flex; align-items: center; min-width: 0; }
+
+.breadcrumb-sep {
+  display: inline-flex;
+  align-items: center;
+  color: var(--dim);
+}
+
+.crumb {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.crumb-link {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  margin: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--muted);
+  font-family: inherit;
+  line-height: 1.5;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.crumb-link:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.crumb-current {
+  color: var(--text);
+  font-weight: 600;
+  padding: 2px 4px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1180px) {
+  .verification-editor .verif-grid { grid-template-columns: minmax(0, 1fr); }
+  .verification-editor .verif-checklist { position: static; }
+  .verification-editor .verif-step-scroll { max-height: 340px; }
+  .verification-editor .verif-detail {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .verification-editor .verif-overview-facts { grid-template-columns: 1fr 1fr; }
+  .verification-editor .verif-fact-run { grid-column: 1 / -1; }
+}
+
+@media (max-width: 640px) {
+  .verification-editor .verif-overview-facts { grid-template-columns: minmax(0, 1fr); }
+  .verification-editor .verif-step-scroll { max-height: 300px; }
+  .verif-banner { flex-wrap: wrap; }
+  .verif-actions { width: 100%; }
+  .verif-actions .btn { flex: 1 1 170px; }
+  .verif-tech-row { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .verif-assertion-facts { grid-template-columns: minmax(0, 1fr); }
+  .verif-assertion-list { gap: 8px; }
 }

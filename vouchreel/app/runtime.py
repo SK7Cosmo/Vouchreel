@@ -10,6 +10,7 @@ from .api import LocalApiServer
 from .dialogs import tk_choose_font, tk_choose_folder, tk_choose_project
 from .jobs import JobManager
 from .projects import ProjectService
+from .verification import VerificationService
 
 STATIC_DIRECTORY = Path(__file__).resolve().parent / "static"
 
@@ -28,10 +29,14 @@ class Application:
         recent_path: str | Path | None = None,
         extra_origins: tuple[str, ...] | list[str] = (),
         desktop_shell: bool = False,
+        verification_runner=None,
     ) -> None:
         self.token = secrets.token_urlsafe(32)
         self.jobs = JobManager()
         self.projects = ProjectService(recent_path=recent_path)
+        self.verification = VerificationService(
+            self.projects, self.jobs, runner=verification_runner
+        )
         self.desktop_shell = desktop_shell
         self._static_dir = Path(static_dir) if static_dir is not None else STATIC_DIRECTORY
         self._folder_dialog: Callable[[], str | None] | None = None

@@ -5,6 +5,7 @@ import type {
   ProjectPreview,
   RecentProject,
   StoredFont,
+  VerificationLatest,
   WorkflowDocument,
 } from "./types";
 
@@ -158,6 +159,17 @@ export const api = {
   chooseFont: () =>
     call<{ path: string | null }>("/api/dialogs/font", { method: "POST" }),
   jobs: () => call<{ jobs: JobSummary[] }>("/api/jobs"),
+  job: (id: string) => call<{ job: JobSummary }>(`/api/jobs/${encodeURIComponent(id)}`),
+  // Latest GUI-run (or output/verification/) verification report, verbatim.
+  verification: () =>
+    call<{ verification: VerificationLatest }>("/api/projects/verification"),
+  // Starts a real verification run of the saved project as a tracked job;
+  // poll `job(id)` until it reaches a terminal state. Not cancellable.
+  runVerification: () =>
+    call<{ job: JobSummary }>("/api/projects/verification/run", {
+      method: "POST",
+      body: {},
+    }),
 };
 
 export function errorMessage(error: unknown): string {

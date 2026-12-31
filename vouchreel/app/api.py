@@ -201,6 +201,10 @@ class _Handler(BaseHTTPRequestHandler):
                     values, expected, branding_expected
                 )
             }
+        if method == "GET" and path == "/api/projects/verification":
+            return {"verification": app.verification.latest()}
+        if method == "POST" and path == "/api/projects/verification/run":
+            return {"job": app.verification.start_run()}
         if method == "POST" and path == "/api/projects/branding/font":
             return {
                 "font": app.projects.store_font_file(self._text(payload, "path"))
