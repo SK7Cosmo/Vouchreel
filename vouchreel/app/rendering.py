@@ -35,8 +35,9 @@ import threading
 from typing import Any, Callable
 import uuid
 
+from ..config import load_project
 from ..verification import _project_hash
-from .errors import AppError, ConflictError
+from .errors import AppError, ConflictError, NotFoundError, ValidationError
 from .jobs import TERMINAL_STATES, JobManager
 from .persistence import atomic_write_text
 from .projects import ProjectService
@@ -55,10 +56,61 @@ _NARRATION_FAILURE_MESSAGE = (
     "Managed narration is not ready for rendering. Review the narration script "
     "and approval state, then try again."
 )
+_PROJECT_CHANGED_MESSAGE = (
+    "The saved project changed or became unavailable before the render started. "
+    "Start a new render to use the latest saved project."
+)
+# Terminal failed manifests are read back through the API; only error payloads
+# this service can actually produce are accepted so an altered manifest cannot
+# inject arbitrary text or filesystem details into a response.
+_SAFE_FAILED_ERRORS = {
+    "render_failed": frozenset({_FAILURE_MESSAGE, _PROJECT_CHANGED_MESSAGE}),
+    "render_preflight_failed": frozenset({_NARRATION_FAILURE_MESSAGE}),
+}
+
+
+class _ProjectChangedError(RuntimeError):
+    """The saved project no longer matches the document hashed at start."""
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _saved_project_hash(project_path: Path) -> str:
+    """Hash the project loaded from the saved YAML file, never the session view."""
+    try:
+        if not project_path.is_file():
+            raise NotFoundError(
+                "the saved project file was not found", code="project_not_found"
+            )
+        project = load_project(project_path)
+    except AppError:
+        raise
+    except FileNotFoundError as error:
+        raise NotFoundError(
+            "the saved project file was not found", code="project_not_found"
+        ) from error
+    except OSError as error:
+        raise NotFoundError(
+            "the saved project file could not be read", code="project_read_error"
+        ) from error
+    except Exception as error:
+        raise ValidationError(
+            "the saved project file is not a valid Vouchreel configuration",
+            code="invalid_project",
+        ) from error
+    return _project_hash(project)
+
+
+def _verify_saved_project(project_path: Path, expected_sha256: str) -> None:
+    """Refuse to execute if the saved file changed after hashing at start."""
+    try:
+        current_sha256 = _saved_project_hash(project_path)
+    except AppError as error:
+        raise _ProjectChangedError from error
+    if current_sha256 != expected_sha256:
+        raise _ProjectChangedError
 
 
 def _default_runner(project_path: Path, output_dir: Path) -> dict:
@@ -82,6 +134,8 @@ def _default_runner(project_path: Path, output_dir: Path) -> dict:
 
 def _failure_details(error: Exception) -> tuple[str, str]:
     """Map a worker exception to a safe, bounded error description."""
+    if isinstance(error, _ProjectChangedError):
+        return "render_failed", _PROJECT_CHANGED_MESSAGE
     try:
         from ..narration import NarrationError
 
@@ -379,9 +433,9 @@ def _validate_manifest(manifest: Any, run_id: str) -> dict[str, Any]:
             raise _manifest_invalid()
         code = raw_error.get("code")
         message = raw_error.get("message")
-        if not isinstance(code, str) or not code:
+        if not isinstance(code, str) or not isinstance(message, str):
             raise _manifest_invalid()
-        if not isinstance(message, str) or not message:
+        if message not in _SAFE_FAILED_ERRORS.get(code, ()):
             raise _manifest_invalid()
         output_path = None
         output = None
@@ -481,7 +535,9 @@ class RenderService:
                 matches = None
             else:
                 run = manifest
-                matches = manifest["projectSha256"] == _project_hash(session.project)
+                matches = manifest["projectSha256"] == _saved_project_hash(
+                    session.path
+                )
             return {
                 "available": True,
                 "runId": run_id,
@@ -532,7 +588,7 @@ class RenderService:
                     code="render_already_running",
                 )
             project_path = session.path
-            project_sha = _project_hash(session.project)
+            project_sha = _saved_project_hash(project_path)
             run_dir = self._allocate_run_dir(project_path.parent)
             run_id = run_dir.name
             created_at = _now()
@@ -620,6 +676,7 @@ class RenderService:
         try:
             self._jobs.start(job_id)
             try:
+                _verify_saved_project(project_path, project_sha)
                 evidence = self._runner(project_path, run_dir)
                 output = _normalize_evidence(evidence, run_dir)
                 run_path = _run_path(run_dir.name)

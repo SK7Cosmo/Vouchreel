@@ -10,6 +10,7 @@ import time
 
 import pytest
 from typer.testing import CliRunner
+import yaml
 
 import vouchreel.cli as cli
 import vouchreel.app.rendering as rendering
@@ -43,6 +44,18 @@ def wait_for_job(application, job_id, timeout=10):
             return job
         time.sleep(0.02)
     raise AssertionError(f"job {job_id} did not finish")
+
+
+def rewrite_saved_caption(project_dir, caption):
+    """Modify workflow.yaml on disk without going through ProjectService."""
+    path = project_dir / "workflow.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document["workflow"][0]["caption"] = caption
+    path.write_text(
+        yaml.safe_dump(document, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    return path
 
 
 def succeeded_evidence(output_dir, *, duration=12.5, marker="run", steps=2, assertions=1):
@@ -674,6 +687,220 @@ def test_service_preserves_narration_side_effect_and_writes_no_other_project_fil
         f"{allowed_prefix}report.json",
         f"{allowed_prefix}render-run.json",
     }
+
+
+def test_saved_file_hash_used_for_render_and_latest_staleness(apps):
+    opened_sessions = []
+    seen_captions = []
+
+    def runner(project_path, output_dir):
+        seen_captions.append(
+            yaml.safe_load(project_path.read_text(encoding="utf-8"))["workflow"][0][
+                "caption"
+            ]
+        )
+        return succeeded_evidence(output_dir)
+
+    application, project_dir = apps(runner)
+    opened_sessions.append(application.projects.current().project)
+    stale_hash = _project_hash(opened_sessions[0])
+
+    rewrite_saved_caption(project_dir, "Externally edited before render")
+    saved_hash = _project_hash(load_project(project_dir / "workflow.yaml"))
+    assert saved_hash != stale_hash
+
+    status, payload = request(application, "POST", "/api/projects/render/run", {})
+    assert status == 200
+    assert wait_for_job(application, payload["job"]["id"])["state"] == "succeeded"
+    assert seen_captions == ["Externally edited before render"]
+    manifest = json.loads(
+        (project_dir / payload["runPath"] / "render-run.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest["status"] == "succeeded"
+    assert manifest["projectSha256"] == saved_hash
+    assert manifest["projectSha256"] != stale_hash
+
+    status, latest_response = request(application, "GET", "/api/projects/render")
+    assert status == 200
+    latest = latest_response["render"]
+    assert latest["matchesCurrentProject"] is True
+    assert latest["run"]["projectSha256"] == saved_hash
+
+    # Change the saved file externally after the completed render; the
+    # in-memory session is still the original opened project.
+    rewrite_saved_caption(project_dir, "Externally edited after render")
+    changed_hash = _project_hash(load_project(project_dir / "workflow.yaml"))
+    assert changed_hash != saved_hash
+    assert _project_hash(application.projects.current().project) == stale_hash
+    status, latest_response = request(application, "GET", "/api/projects/render")
+    assert status == 200
+    latest = latest_response["render"]
+    assert latest["available"] is True
+    assert latest["run"]["status"] == "succeeded"
+    assert latest["run"]["projectSha256"] == saved_hash
+    assert latest["matchesCurrentProject"] is False
+    assert str(project_dir) not in json.dumps(latest_response)
+
+
+def test_saved_file_change_between_hash_and_execution_fails_safely(
+    apps, monkeypatch
+):
+    real_hash = rendering._saved_project_hash
+    hash_calls = []
+
+    def changing_hash(project_path):
+        hash_calls.append(project_path)
+        if len(hash_calls) == 2:
+            rewrite_saved_caption(
+                project_path.parent, "Changed before worker execution"
+            )
+        return real_hash(project_path)
+
+    monkeypatch.setattr(rendering, "_saved_project_hash", changing_hash)
+    invoked = []
+
+    def runner(project_path, output_dir):
+        invoked.append(True)
+        return succeeded_evidence(output_dir)
+
+    application, project_dir = apps(runner)
+    original_hash = real_hash(project_dir / "workflow.yaml")
+    status, payload = request(application, "POST", "/api/projects/render/run", {})
+    assert status == 200
+    finished = wait_for_job(application, payload["job"]["id"])
+    assert finished["state"] == "failed"
+    assert finished["error"]["code"] == "render_failed"
+    assert invoked == []
+    assert len(hash_calls) == 2
+    run_dir = project_dir / payload["runPath"]
+    manifest_text = (run_dir / "render-run.json").read_text(encoding="utf-8")
+    manifest = json.loads(manifest_text)
+    assert manifest["status"] == "failed"
+    assert manifest["output"] is None
+    assert manifest["projectSha256"] == original_hash
+    assert manifest["error"] == {
+        "code": "render_failed",
+        "message": rendering._PROJECT_CHANGED_MESSAGE,
+    }
+    assert not (run_dir / "report.json").exists()
+    assert not (run_dir / "walkthrough.mp4").exists()
+    assert str(project_dir) not in manifest_text
+    assert "Traceback" not in json.dumps(finished)
+
+    status, latest_response = request(application, "GET", "/api/projects/render")
+    assert status == 200
+    latest = latest_response["render"]
+    assert latest["run"]["status"] == "failed"
+    assert latest["matchesCurrentProject"] is False
+    assert str(project_dir) not in json.dumps(latest_response)
+
+
+def test_missing_invalid_and_unreadable_saved_file_are_safe_errors(apps, monkeypatch):
+    application, project_dir = apps(lambda p, o: succeeded_evidence(o))
+    status, payload = request(application, "POST", "/api/projects/render/run", {})
+    assert status == 200
+    assert wait_for_job(application, payload["job"]["id"])["state"] == "succeeded"
+    workflow_path = project_dir / "workflow.yaml"
+    original_text = workflow_path.read_text(encoding="utf-8")
+
+    # Invalid saved YAML/configuration.
+    workflow_path.write_text("workflow: [not valid", encoding="utf-8")
+    for method, path, body in [
+        ("GET", "/api/projects/render", None),
+        ("POST", "/api/projects/render/run", {}),
+    ]:
+        status, response = request(application, method, path, body)
+        assert status == 400
+        assert response["error"]["code"] == "invalid_project"
+        dump = json.dumps(response)
+        assert str(project_dir) not in dump
+        assert "not valid" not in dump
+        assert "Traceback" not in dump
+
+    # Unreadable saved file (filesystem read error).
+    workflow_path.write_text(original_text, encoding="utf-8")
+
+    def deny_read(path):
+        raise PermissionError("secret permission detail")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(rendering, "load_project", deny_read)
+        for method, path, body in [
+            ("GET", "/api/projects/render", None),
+            ("POST", "/api/projects/render/run", {}),
+        ]:
+            status, response = request(application, method, path, body)
+            assert status == 404
+            assert response["error"]["code"] == "project_read_error"
+            dump = json.dumps(response)
+            assert "secret permission detail" not in dump
+            assert str(project_dir) not in dump
+            assert "Traceback" not in dump
+
+    # Missing saved file.
+    workflow_path.unlink()
+    for method, path, body in [
+        ("GET", "/api/projects/render", None),
+        ("POST", "/api/projects/render/run", {}),
+    ]:
+        status, response = request(application, method, path, body)
+        assert status == 404
+        assert response["error"]["code"] == "project_not_found"
+        dump = json.dumps(response)
+        assert str(project_dir) not in dump
+        assert "Traceback" not in dump
+
+
+@pytest.mark.parametrize(
+    "bad_error",
+    [
+        {"code": "unknown_code", "message": "unrecognised failure"},
+        {"code": "render_failed", "message": "C:\\secret\\project token=abc"},
+        {
+            "code": "render_preflight_failed",
+            "message": "Traceback: secret internal failure",
+        },
+        {"code": "render_failed", "message": ""},
+        {"code": 42, "message": rendering._FAILURE_MESSAGE},
+        {"code": "render_failed"},
+    ],
+)
+def test_failed_manifest_error_payload_is_allowlisted(apps, bad_error):
+    def unused_runner(project_path, output_dir):
+        raise AssertionError("runner should not be called")
+
+    application, project_dir = apps(unused_runner)
+    run_id = "run-bad-error"
+    run_dir = project_dir / "output" / "render" / run_id
+    run_dir.mkdir(parents=True)
+    manifest = {
+        "schema": 1,
+        "runId": run_id,
+        "jobId": "job-1",
+        "status": "failed",
+        "projectSha256": "a" * 64,
+        "createdAt": "2026-01-01T00:00:00+00:00",
+        "startedAt": "2026-01-01T00:00:00+00:00",
+        "finishedAt": "2026-01-01T00:00:00+00:00",
+        "outputPath": None,
+        "output": None,
+        "error": bad_error,
+    }
+    (run_dir / "render-run.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
+    status, payload = request(application, "GET", "/api/projects/render")
+    assert status == 500
+    assert payload["error"]["code"] == "render_run_invalid"
+    dump = json.dumps(payload)
+    injected = bad_error.get("message")
+    if isinstance(injected, str) and injected:
+        assert injected not in dump
+    assert "secret" not in dump.lower()
+    assert str(project_dir) not in dump
+    assert "Traceback" not in dump
 
 
 def test_cli_render_command_behavior_is_unchanged(tmp_path, monkeypatch):
