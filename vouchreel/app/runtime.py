@@ -7,7 +7,7 @@ import secrets
 from typing import Callable
 
 from .api import LocalApiServer
-from .dialogs import tk_choose_folder, tk_choose_project
+from .dialogs import tk_choose_font, tk_choose_folder, tk_choose_project
 from .jobs import JobManager
 from .projects import ProjectService
 
@@ -36,6 +36,7 @@ class Application:
         self._static_dir = Path(static_dir) if static_dir is not None else STATIC_DIRECTORY
         self._folder_dialog: Callable[[], str | None] | None = None
         self._project_dialog: Callable[[], str | None] | None = None
+        self._font_dialog: Callable[[], str | None] | None = None
         self.api = LocalApiServer(
             self, static_dir=self._static_dir, extra_origins=extra_origins
         )
@@ -68,9 +69,11 @@ class Application:
         *,
         folder: Callable[[], str | None] | None = None,
         project: Callable[[], str | None] | None = None,
+        font: Callable[[], str | None] | None = None,
     ) -> None:
         self._folder_dialog = folder
         self._project_dialog = project
+        self._font_dialog = font
 
     def choose_folder(self) -> str | None:
         if self._folder_dialog is not None:
@@ -81,3 +84,8 @@ class Application:
         if self._project_dialog is not None:
             return self._project_dialog()
         return tk_choose_project()
+
+    def choose_font_file(self) -> str | None:
+        if self._font_dialog is not None:
+            return self._font_dialog()
+        return tk_choose_font()

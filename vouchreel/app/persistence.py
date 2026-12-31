@@ -75,6 +75,29 @@ def atomic_write_text(path: str | Path, content: str) -> Path:
     return target
 
 
+def atomic_write_bytes(path: str | Path, content: bytes) -> Path:
+    """Write binary ``content`` atomically via a same-directory temp file."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent)
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    except Exception:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return target
+
+
 def dump_project_document(document: dict[str, Any]) -> str:
     """Serialize a project document deterministically without reordering keys."""
     return yaml.safe_dump(

@@ -120,14 +120,15 @@ export function CreateProject({ home, onBack, onCreated }: Props) {
 
             <div className="field">
               <label htmlFor="project-parent"><span className="field-num mono">02</span> Parent folder</label>
-              <span className="field-help">The project folder is created inside this location.</span>
+              <span className="field-help">The project folder is created inside this location. Pick it with the native folder picker.</span>
               <div className="input-group">
                 <input
                   id="project-parent"
                   className="input input-lg mono"
                   value={parent}
-                  onChange={(event) => setParent(event.target.value)}
-                  placeholder="C:\\Users\\you\\Documents"
+                  readOnly
+                  aria-readonly="true"
+                  placeholder="No folder selected"
                   spellCheck={false}
                 />
                 <button type="button" className="btn btn-ghost" onClick={() => void chooseFolder()}>

@@ -182,6 +182,29 @@ class _Handler(BaseHTTPRequestHandler):
                     "documentSha256 must be a string", code="invalid_request"
                 )
             return {"document": app.projects.update_document(patch, expected)}
+        if method == "POST" and path == "/api/projects/branding":
+            values = payload.get("values")
+            if not isinstance(values, dict):
+                raise ValidationError("values must be an object", code="invalid_request")
+            expected = payload.get("documentSha256")
+            if expected is not None and not isinstance(expected, str):
+                raise ValidationError(
+                    "documentSha256 must be a string", code="invalid_request"
+                )
+            branding_expected = payload.get("brandingSha256")
+            if branding_expected is not None and not isinstance(branding_expected, str):
+                raise ValidationError(
+                    "brandingSha256 must be a string", code="invalid_request"
+                )
+            return {
+                "document": app.projects.update_branding(
+                    values, expected, branding_expected
+                )
+            }
+        if method == "POST" and path == "/api/projects/branding/font":
+            return {
+                "font": app.projects.store_font_file(self._text(payload, "path"))
+            }
         if method == "POST" and path == "/api/projects/preview":
             return app.projects.preview_project_name(
                 self._text(payload, "name"), self._text(payload, "parent")
@@ -202,6 +225,8 @@ class _Handler(BaseHTTPRequestHandler):
             return {"path": app.choose_folder()}
         if method == "POST" and path == "/api/dialogs/project":
             return {"path": app.choose_project_file()}
+        if method == "POST" and path == "/api/dialogs/font":
+            return {"path": app.choose_font_file()}
 
         raise NotFoundError(f"unknown endpoint: {path}", code="endpoint_not_found")
 

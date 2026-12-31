@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { AppInfo, RecentProject } from "../types";
 import { Icon, type IconName } from "../icons";
 
@@ -62,15 +61,6 @@ export function Dashboard({
   actionError,
   onDismissError,
 }: Props) {
-  const [pathValue, setPathValue] = useState("");
-  const [showPathInput, setShowPathInput] = useState(false);
-
-  const submitPath = async () => {
-    const trimmed = pathValue.trim();
-    if (!trimmed) return;
-    await onOpenPath(trimmed);
-  };
-
   return (
     <div className="page dashboard">
       <main className="dashboard-main">
@@ -207,41 +197,12 @@ export function Dashboard({
             <article className="card action-card action-card-open">
               <span className="card-kicker">Existing project</span>
               <h2>Open a Vouchreel project</h2>
-              <p>Select a project folder or a workflow YAML file.</p>
+              <p>Choose a project folder or workflow YAML file with the native file picker.</p>
               <div className="action-row">
                 <button className="btn btn-quiet" onClick={() => void onPickProject()} disabled={busy}>
                   Browse files <Icon name="folder" size={16} />
                 </button>
-                <button
-                  className="link-btn"
-                  onClick={() => setShowPathInput((value) => !value)}
-                  type="button"
-                  aria-expanded={showPathInput}
-                >
-                  {showPathInput ? "Hide path entry" : "Enter a path"}
-                </button>
               </div>
-              {showPathInput && (
-                <div className="path-entry">
-                  <input
-                    className="input mono"
-                    value={pathValue}
-                    onChange={(event) => setPathValue(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") void submitPath();
-                    }}
-                    placeholder="C:\\Projects\\My Walkthrough\\workflow.yaml"
-                    aria-label="Path to the project YAML file"
-                  />
-                  <button
-                    className="btn btn-small"
-                    onClick={() => void submitPath()}
-                    disabled={busy || !pathValue.trim()}
-                  >
-                    Open
-                  </button>
-                </div>
-              )}
             </article>
           </div>
 

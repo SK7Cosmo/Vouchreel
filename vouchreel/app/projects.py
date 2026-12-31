@@ -7,8 +7,10 @@ the per-user application data directory.
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -16,17 +18,23 @@ import re
 import threading
 from typing import Any
 
+from PIL import ImageFont
+
 from ..config import Project, load_project
+from ..fonts import SUPPORTED_FONTS
 from .errors import AppError, ConflictError, NotFoundError, ValidationError
 from .persistence import (
     PROJECT_FILENAME,
+    atomic_write_bytes,
     atomic_write_text,
     create_project_file,
     document_sha256,
+    dump_project_document,
     project_name_from_path,
     read_project_document,
     resolve_project_file,
     update_project_document,
+    validate_project_document,
 )
 from .workflow import build_workflow_document
 
@@ -38,6 +46,10 @@ _RESERVED_NAMES = {
     *(f"LPT{i}" for i in range(1, 10)),
 }
 _FORBIDDEN_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_BRANDING_FIELDS = {"name", "accent", "background", "foreground", "font", "font_file"}
+FONTS_DIRECTORY = "fonts"
+_FONT_EXTENSIONS = {".ttf", ".otf"}
+_MAX_FONT_BYTES = 20 * 1024 * 1024
 
 
 def default_config_directory() -> Path:
@@ -53,6 +65,17 @@ def default_config_directory() -> Path:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _safe_font_filename(name: str, extension: str) -> str:
+    """Return a safe file name for a copied font, preserving its extension."""
+    stem = Path(name).stem.strip()
+    stem = _FORBIDDEN_CHARS.sub("-", stem)
+    stem = re.sub(r"\s+", " ", stem).strip(" .")
+    stem = stem[:80].rstrip(" .")
+    if not stem or stem.upper() in _RESERVED_NAMES:
+        stem = "font"
+    return f"{stem}{extension}"
 
 
 @dataclass
@@ -286,13 +309,233 @@ class ProjectService:
             self._open_file(session.path)
             return self._document(self._session)
 
+    # ------------------------------------------------------------------
+    # Branding (inline mapping or sidecar branding.yaml)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _branding_sidecar(session: ProjectSession) -> tuple[str, Path] | None:
+        reference = session.document.get("branding")
+        if isinstance(reference, str) and reference.strip():
+            return reference, (session.path.parent / reference)
+        return None
+
+    def _branding_raw(self, session: ProjectSession) -> dict[str, Any]:
+        sidecar = self._branding_sidecar(session)
+        if sidecar is not None:
+            reference, sidecar_path = sidecar
+            try:
+                data = read_project_document(sidecar_path)
+            except AppError:
+                return {}
+            return data
+        raw = session.document.get("branding")
+        return raw if isinstance(raw, dict) else {}
+
+    def update_branding(
+        self,
+        values: dict[str, Any],
+        expected_sha256: str | None = None,
+        expected_branding_sha256: str | None = None,
+    ) -> dict[str, Any]:
+        """Validate and save branding changes to its real source.
+
+        For a sidecar project (``branding: branding.yaml``) the sidecar file is
+        updated and the project YAML - including its sidecar reference - is left
+        untouched. For an inline project the branding mapping in the project
+        document is updated. Fields not present in ``values`` are preserved.
+        """
+        if not isinstance(values, dict):
+            raise ValidationError("branding update must be a mapping", code="invalid_update")
+        unknown = [key for key in values if key not in _BRANDING_FIELDS]
+        if unknown:
+            raise ValidationError(
+                f"unsupported branding field: {unknown[0]}", code="invalid_update"
+            )
+        if "font" in values and values["font"] not in SUPPORTED_FONTS:
+            raise ValidationError(
+                "choose a supported font family or a custom font file",
+                code="invalid_update",
+            )
+        with self._lock:
+            session = self._session
+            if session is None:
+                raise ConflictError("no project is open", code="no_project")
+            if expected_sha256 is not None and expected_sha256 != document_sha256(
+                session.path
+            ):
+                raise ConflictError(
+                    "the project file changed on disk since it was loaded; reopen the project",
+                    code="stale_document",
+                )
+            sidecar = self._branding_sidecar(session)
+            if sidecar is not None:
+                reference, sidecar_path = sidecar
+                if not sidecar_path.is_file():
+                    raise NotFoundError(
+                        f"branding file not found: {reference}",
+                        code="branding_not_found",
+                    )
+                if (
+                    expected_branding_sha256 is not None
+                    and expected_branding_sha256 != document_sha256(sidecar_path)
+                ):
+                    raise ConflictError(
+                        "the branding file changed on disk since it was loaded; reload the project",
+                        code="stale_document",
+                    )
+                current = read_project_document(sidecar_path)
+                candidate = copy.deepcopy(current)
+                candidate.update(copy.deepcopy(values))
+                candidate_source = copy.deepcopy(session.document)
+                candidate_source["branding"] = candidate
+                validate_project_document(candidate_source, session.path.parent)
+                if candidate != current:
+                    try:
+                        atomic_write_text(sidecar_path, dump_project_document(candidate))
+                    except OSError as error:
+                        raise AppError(
+                            "could not save the branding file",
+                            code="branding_write_error",
+                            status=500,
+                        ) from error
+                    self._open_file(session.path)
+            else:
+                raw = session.document.get("branding")
+                current = raw if isinstance(raw, dict) else {}
+                candidate = copy.deepcopy(current)
+                candidate.update(copy.deepcopy(values))
+                if candidate != current:
+                    update_project_document(session.path, {"branding": candidate})
+                    self._open_file(session.path)
+            return self._document(self._session)
+
+    def store_font_file(self, source_path: str | Path) -> dict[str, Any]:
+        """Validate a TTF/OTF font file and copy it into the project folder.
+
+        The copy lives in ``<project>/fonts/`` and the returned ``path`` is a
+        forward-slash project-relative reference suitable for
+        ``branding.font_file``. Existing files are never overwritten: duplicate
+        source names receive a numeric suffix. The branding document itself is
+        not modified here; the caller saves the returned reference with
+        :meth:`update_branding` (or the inline project update).
+        """
+        if not isinstance(source_path, str) or not source_path.strip():
+            raise ValidationError("choose a font file", code="invalid_request")
+        with self._lock:
+            session = self._session
+            if session is None:
+                raise ConflictError("no project is open", code="no_project")
+            source = Path(source_path).expanduser()
+            try:
+                source_exists = source.is_file()
+            except OSError as error:
+                raise ValidationError(
+                    "the selected font file could not be read", code="font_read_error"
+                ) from error
+            if not source_exists:
+                raise NotFoundError(
+                    f"font file not found: {source}", code="font_not_found"
+                )
+            extension = source.suffix.lower()
+            if extension not in _FONT_EXTENSIONS:
+                raise ValidationError(
+                    "Only .ttf and .otf font files are supported.",
+                    code="unsupported_font_format",
+                )
+            try:
+                size = source.stat().st_size
+            except OSError as error:
+                raise ValidationError(
+                    "the selected font file could not be read", code="font_read_error"
+                ) from error
+            if size <= 0:
+                raise ValidationError(
+                    "the selected font file is empty", code="invalid_font"
+                )
+            if size > _MAX_FONT_BYTES:
+                raise ValidationError(
+                    "the selected font file is too large (20 MB maximum)",
+                    code="font_too_large",
+                    status=413,
+                )
+            try:
+                content = source.read_bytes()
+            except OSError as error:
+                raise ValidationError(
+                    "the selected font file could not be read", code="font_read_error"
+                ) from error
+            try:
+                face = ImageFont.truetype(io.BytesIO(content), 20)
+                face.getname()
+            except Exception as error:
+                raise ValidationError(
+                    "the selected file is not a valid TTF or OTF font",
+                    code="invalid_font",
+                ) from error
+
+            fonts_directory = session.path.parent / FONTS_DIRECTORY
+            try:
+                if source.resolve().parent == fonts_directory.resolve():
+                    return {
+                        "path": f"{FONTS_DIRECTORY}/{source.name}",
+                        "name": source.name,
+                        "originalName": source.name,
+                    }
+            except OSError:
+                pass
+            safe_name = _safe_font_filename(source.name, extension)
+            try:
+                fonts_directory.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise AppError(
+                    "could not create the project fonts folder",
+                    code="font_write_error",
+                    status=500,
+                ) from error
+            candidate = fonts_directory / safe_name
+            if candidate.exists():
+                stem = Path(safe_name).stem
+                counter = 2
+                while candidate.exists():
+                    candidate = fonts_directory / f"{stem}-{counter}{extension}"
+                    counter += 1
+            try:
+                atomic_write_bytes(candidate, content)
+            except OSError as error:
+                raise AppError(
+                    "could not save the font file into the project",
+                    code="font_write_error",
+                    status=500,
+                ) from error
+            return {
+                "path": f"{FONTS_DIRECTORY}/{candidate.name}",
+                "name": candidate.name,
+                "originalName": source.name,
+            }
+
     def _document(self, session: ProjectSession) -> dict[str, Any]:
+        sidecar = self._branding_sidecar(session)
+        branding_raw = self._branding_raw(session)
+        if sidecar is not None:
+            reference, sidecar_path = sidecar
+            branding_source: dict[str, Any] = {
+                "kind": "sidecar",
+                "file": reference,
+                "sha256": document_sha256(sidecar_path)
+                if sidecar_path.is_file()
+                else None,
+            }
+        else:
+            branding_source = {"kind": "inline", "file": None, "sha256": None}
         return build_workflow_document(
             path=session.path,
             name=session.name,
             project=session.project,
             source=session.document,
             sha256=document_sha256(session.path),
+            branding_raw=branding_raw,
+            branding_source=branding_source,
         )
 
     # ------------------------------------------------------------------

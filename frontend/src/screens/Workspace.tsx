@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { ProjectDetail } from "../types";
 import { Icon, type IconName } from "../icons";
 import { WorkflowEditor } from "./WorkflowEditor";
+import { PresentationEditor } from "./PresentationEditor";
 
 interface Props {
   project: ProjectDetail;
@@ -10,6 +11,8 @@ interface Props {
   busy: boolean;
   onWorkflowDirtyChange?: (dirty: boolean) => void;
   onWorkflowSaved?: () => void;
+  onPresentationDirtyChange?: (dirty: boolean) => void;
+  onPresentationSaved?: () => void;
 }
 
 export type SectionId =
@@ -73,13 +76,13 @@ export const workspaceSections: Section[] = [
   },
   {
     id: "preview",
-    label: "Presentation Preview",
-    short: "Presentation Preview",
+    label: "Presentation Editor",
+    short: "Presentation Editor",
     icon: "presentation",
-    enabled: false,
-    eyebrow: "Review",
+    enabled: true,
+    eyebrow: "Present",
     description:
-      "Watch the composed walkthrough and check timing, camera framing and captions.",
+      "Direct the storyboard, captions, chapters, camera motion, annotations and title cards without touching YAML.",
   },
   {
     id: "verification",
@@ -126,6 +129,8 @@ export function Workspace({
   busy: _busy,
   onWorkflowDirtyChange,
   onWorkflowSaved,
+  onPresentationDirtyChange,
+  onPresentationSaved,
 }: Props) {
   void _busy;
   const [copied, setCopied] = useState(false);
@@ -180,6 +185,12 @@ export function Workspace({
             projectName={project.name}
             onDirtyChange={onWorkflowDirtyChange}
             onSaved={onWorkflowSaved}
+          />
+        ) : section.id === "preview" ? (
+          <PresentationEditor
+            projectName={project.name}
+            onDirtyChange={onPresentationDirtyChange}
+            onSaved={onPresentationSaved}
           />
         ) : (
           <Upcoming section={section} />

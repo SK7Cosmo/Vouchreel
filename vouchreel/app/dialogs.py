@@ -35,6 +35,28 @@ def tk_choose_folder(initial: str | None = None) -> str | None:
         return None
 
 
+def tk_choose_font(initial: str | None = None) -> str | None:
+    try:
+        from tkinter import filedialog
+
+        root = _prepare_tk()
+        try:
+            selected = filedialog.askopenfilename(
+                initialdir=initial or None,
+                title="Choose a font file",
+                filetypes=[
+                    ("TrueType / OpenType font", "*.ttf *.otf"),
+                    ("TrueType font", "*.ttf"),
+                    ("OpenType font", "*.otf"),
+                ],
+            )
+        finally:
+            root.destroy()
+        return selected or None
+    except Exception:
+        return None
+
+
 def tk_choose_project(initial: str | None = None) -> str | None:
     try:
         from tkinter import filedialog
