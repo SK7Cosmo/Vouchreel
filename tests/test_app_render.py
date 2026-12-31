@@ -797,6 +797,55 @@ def test_saved_file_change_between_hash_and_execution_fails_safely(
     assert str(project_dir) not in json.dumps(latest_response)
 
 
+def test_saved_file_change_during_render_fails_safely(apps):
+    original_hash_holder = {}
+    ran = []
+
+    def runner(project_path, output_dir):
+        ran.append(True)
+        evidence = succeeded_evidence(output_dir, duration=9.0, marker="during")
+        rewrite_saved_caption(project_path.parent, "Changed during render")
+        return evidence
+
+    application, project_dir = apps(runner)
+    original_hash_holder["hash"] = _project_hash(
+        load_project(project_dir / "workflow.yaml")
+    )
+    status, payload = request(application, "POST", "/api/projects/render/run", {})
+    assert status == 200
+    finished = wait_for_job(application, payload["job"]["id"])
+    assert ran == [True]
+    assert finished["state"] == "failed"
+    assert finished["error"] == {
+        "code": "render_failed",
+        "message": rendering._PROJECT_CHANGED_MESSAGE,
+    }
+    assert str(project_dir) not in json.dumps(finished)
+    assert "Traceback" not in json.dumps(finished)
+
+    run_dir = project_dir / payload["runPath"]
+    manifest = json.loads(
+        (run_dir / "render-run.json").read_text(encoding="utf-8")
+    )
+    assert manifest["status"] == "failed"
+    assert manifest["outputPath"] is None
+    assert manifest["output"] is None
+    assert manifest["projectSha256"] == original_hash_holder["hash"]
+    assert manifest["error"] == {
+        "code": "render_failed",
+        "message": rendering._PROJECT_CHANGED_MESSAGE,
+    }
+    assert not (run_dir / "report.json").exists()
+
+    status, latest_response = request(application, "GET", "/api/projects/render")
+    assert status == 200
+    latest = latest_response["render"]
+    assert latest["run"]["status"] == "failed"
+    assert latest["run"]["output"] is None
+    assert latest["matchesCurrentProject"] is False
+    assert str(project_dir) not in json.dumps(latest_response)
+
+
 def test_missing_invalid_and_unreadable_saved_file_are_safe_errors(apps, monkeypatch):
     application, project_dir = apps(lambda p, o: succeeded_evidence(o))
     status, payload = request(application, "POST", "/api/projects/render/run", {})

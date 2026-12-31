@@ -678,6 +678,10 @@ class RenderService:
             try:
                 _verify_saved_project(project_path, project_sha)
                 evidence = self._runner(project_path, run_dir)
+                # The engine loads the saved YAML while running; confirm it is
+                # still the document whose hash the manifest will record before
+                # accepting any evidence or writing a success manifest.
+                _verify_saved_project(project_path, project_sha)
                 output = _normalize_evidence(evidence, run_dir)
                 run_path = _run_path(run_dir.name)
                 output_path = f"{run_path}/{OUTPUT_FILENAME}"
