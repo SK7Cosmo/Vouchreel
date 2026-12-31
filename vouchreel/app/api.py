@@ -170,6 +170,18 @@ class _Handler(BaseHTTPRequestHandler):
             return {"projects": app.projects.recent()}
         if method == "GET" and path == "/api/projects/current":
             return {"project": app.projects.current_detail()}
+        if method == "GET" and path == "/api/projects/document":
+            return {"document": app.projects.current_document()}
+        if method == "POST" and path == "/api/projects/update":
+            patch = payload.get("patch")
+            if not isinstance(patch, dict):
+                raise ValidationError("patch must be an object", code="invalid_request")
+            expected = payload.get("documentSha256")
+            if expected is not None and not isinstance(expected, str):
+                raise ValidationError(
+                    "documentSha256 must be a string", code="invalid_request"
+                )
+            return {"document": app.projects.update_document(patch, expected)}
         if method == "POST" and path == "/api/projects/preview":
             return app.projects.preview_project_name(
                 self._text(payload, "name"), self._text(payload, "parent")

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage } from "./api";
 import type { AppInfo, ProjectDetail, RecentProject } from "./types";
 import { Dashboard } from "./screens/Dashboard";
 import { CreateProject } from "./screens/CreateProject";
 import { Workspace, workspaceSections, type SectionId } from "./screens/Workspace";
+import { ConfirmDialog } from "./screens/ConfirmDialog";
 import { BrandMark, Icon } from "./icons";
 
 type View = "loading" | "dashboard" | "create" | "workspace";
@@ -17,6 +18,39 @@ export default function App() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [sectionId, setSectionId] = useState<SectionId>("overview");
+  const [workflowDirty, setWorkflowDirty] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const pendingNavigation = useRef<(() => void) | null>(null);
+
+  /**
+   * Run a navigation action, first asking the user to confirm if the Workflow
+   * Editor holds unsaved changes. Only application-level navigation is
+   * guarded here; the editor owns its own save/discard confirmations.
+   */
+  const guardNavigation = useCallback(
+    (action: () => void) => {
+      if (!workflowDirty) {
+        action();
+        return;
+      }
+      pendingNavigation.current = action;
+      setLeaveConfirmOpen(true);
+    },
+    [workflowDirty],
+  );
+
+  const confirmLeave = useCallback(() => {
+    const action = pendingNavigation.current;
+    pendingNavigation.current = null;
+    setLeaveConfirmOpen(false);
+    setWorkflowDirty(false);
+    action?.();
+  }, []);
+
+  const cancelLeave = useCallback(() => {
+    pendingNavigation.current = null;
+    setLeaveConfirmOpen(false);
+  }, []);
 
   const loadRecent = useCallback(async () => {
     try {
@@ -30,8 +64,31 @@ export default function App() {
   const openWorkspace = useCallback((next: ProjectDetail) => {
     setProject(next);
     setSectionId("overview");
+    setWorkflowDirty(false);
     setView("workspace");
   }, []);
+
+  // Refresh the shared project detail after a confirmed workflow save so the
+  // Overview and workspace header never show pre-save workflow data.
+  const refreshCurrentProject = useCallback(async () => {
+    try {
+      const result = await api.current();
+      if (result.project) setProject(result.project);
+    } catch {
+      /* best effort: the saved workflow document remains authoritative */
+    }
+  }, []);
+
+  const navigateSection = useCallback(
+    (next: SectionId) => {
+      if (view === "workspace" && sectionId === next) return;
+      guardNavigation(() => {
+        setSectionId(next);
+        setView("workspace");
+      });
+    },
+    [guardNavigation, sectionId, view],
+  );
 
   const bootstrap = useCallback(async () => {
     setBootError(null);
@@ -150,7 +207,7 @@ export default function App() {
           <span className="nav-group-label">Studio</span>
           <button
             className={`nav-item ${view === "dashboard" ? "is-active" : ""}`}
-            onClick={() => setView("dashboard")}
+            onClick={() => guardNavigation(() => setView("dashboard"))}
             aria-current={view === "dashboard" ? "page" : undefined}
             title="Dashboard"
           >
@@ -159,7 +216,7 @@ export default function App() {
           </button>
           <button
             className={`nav-item ${view === "create" ? "is-active" : ""}`}
-            onClick={() => { setActionError(null); setView("create"); }}
+            onClick={() => guardNavigation(() => { setActionError(null); setView("create"); })}
             aria-current={view === "create" ? "page" : undefined}
             title="Create project"
           >
@@ -181,7 +238,7 @@ export default function App() {
                   <button
                     key={item.id}
                     className={`nav-item ${active ? "is-active" : ""} ${item.enabled ? "" : "is-future"}`}
-                    onClick={() => { setSectionId(item.id); setView("workspace"); }}
+                    onClick={() => navigateSection(item.id)}
                     aria-current={active ? "page" : undefined}
                     title={item.label}
                   >
@@ -207,7 +264,12 @@ export default function App() {
             </button>
           )}
           {project && (
-            <button className="btn btn-ghost btn-block" onClick={() => void closeProject()} disabled={busy} title="Close project">
+            <button
+              className="btn btn-ghost btn-block"
+              onClick={() => guardNavigation(() => void closeProject())}
+              disabled={busy}
+              title="Close project"
+            >
               <Icon name="chevron" size={16} style={{ transform: "rotate(180deg)" }} />
               <span className="nav-item-label">Close project</span>
             </button>
@@ -220,6 +282,17 @@ export default function App() {
         </div>
       </aside>
       <div className="shell-main">{children}</div>
+      {leaveConfirmOpen && (
+        <ConfirmDialog
+          title="Discard unsaved workflow changes?"
+          body="You have edits in the Workflow Editor that have not been saved to the project file. If you leave now, those changes will be lost."
+          confirmLabel="Discard changes and leave"
+          cancelLabel="Stay and continue editing"
+          danger
+          onConfirm={confirmLeave}
+          onCancel={cancelLeave}
+        />
+      )}
     </div>
   );
 
@@ -238,8 +311,10 @@ export default function App() {
       <Workspace
         project={project}
         sectionId={sectionId}
-        onNavigate={setSectionId}
+        onNavigate={navigateSection}
         busy={busy}
+        onWorkflowDirtyChange={setWorkflowDirty}
+        onWorkflowSaved={() => void refreshCurrentProject()}
       />,
     );
   }

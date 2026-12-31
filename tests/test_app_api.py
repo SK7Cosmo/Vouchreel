@@ -274,3 +274,87 @@ def test_token_is_unique_per_application(tmp_path):
     second = Application(recent_path=tmp_path / "b.json", static_dir=tmp_path / "s")
     assert first.token != second.token
     assert len(first.token) >= 32
+
+
+def test_project_document_endpoints(app, tmp_path):
+    parent = tmp_path / "Projects"
+    parent.mkdir()
+
+    status, _, payload = request(
+        app, "POST", "/api/projects/create", body={"name": "Doc Demo", "parent": str(parent)}
+    )
+    assert status == 200
+
+    status, _, payload = request(app, "GET", "/api/projects/document")
+    assert status == 200
+    document = payload["document"]
+    assert document["name"] == "Doc Demo"
+    assert document["workflow"][0]["action"] == "wait"
+    assert document["workflow"][0]["pause"] == 5
+    assert document["sha256"]
+    assert "source" in document
+
+    workflow = document["source"]["workflow"]
+    workflow[0] = {**workflow[0], "caption": "Edited through the API"}
+    status, _, payload = request(
+        app,
+        "POST",
+        "/api/projects/update",
+        body={"documentSha256": document["sha256"], "patch": {"workflow": workflow}},
+    )
+    assert status == 200
+    updated = payload["document"]
+    assert updated["workflow"][0]["caption"] == "Edited through the API"
+    assert updated["sha256"] != document["sha256"]
+
+    # The session reloaded and the saved change survives close/reopen.
+    request(app, "POST", "/api/projects/close", body={})
+    status, _, payload = request(
+        app, "POST", "/api/projects/open", body={"path": document["directory"]}
+    )
+    assert status == 200
+    status, _, payload = request(app, "GET", "/api/projects/document")
+    assert payload["document"]["workflow"][0]["caption"] == "Edited through the API"
+
+    # A stale concurrency token is refused.
+    status, _, payload = request(
+        app,
+        "POST",
+        "/api/projects/update",
+        body={"documentSha256": document["sha256"], "patch": {"workflow": workflow}},
+    )
+    assert status == 409
+    assert payload["error"]["code"] == "stale_document"
+
+    # An invalid edit is a 400 carrying field-addressable details.
+    bad = [*workflow]
+    bad[0] = {**bad[0], "pause": 999}
+    status, _, payload = request(
+        app,
+        "POST",
+        "/api/projects/update",
+        body={"documentSha256": updated["sha256"], "patch": {"workflow": bad}},
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_project"
+    assert payload["error"]["details"]["errors"]
+
+    # A patch that is not an object is rejected before persistence.
+    status, _, payload = request(
+        app, "POST", "/api/projects/update", body={"patch": []}
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_request"
+
+    # With no project open the document is null and updates conflict.
+    request(app, "POST", "/api/projects/close", body={})
+    status, _, payload = request(app, "GET", "/api/projects/document")
+    assert status == 200 and payload == {"document": None}
+    status, _, payload = request(
+        app, "POST", "/api/projects/update", body={"patch": {}}
+    )
+    assert status == 409
+    assert payload["error"]["code"] == "no_project"
+
+    status, _, _ = request(app, "GET", "/api/projects/document", token=None)
+    assert status == 401

@@ -1,12 +1,15 @@
 import { useMemo, useState } from "react";
 import type { ProjectDetail } from "../types";
 import { Icon, type IconName } from "../icons";
+import { WorkflowEditor } from "./WorkflowEditor";
 
 interface Props {
   project: ProjectDetail;
   sectionId: SectionId;
   onNavigate: (section: SectionId) => void;
   busy: boolean;
+  onWorkflowDirtyChange?: (dirty: boolean) => void;
+  onWorkflowSaved?: () => void;
 }
 
 export type SectionId =
@@ -53,10 +56,10 @@ export const workspaceSections: Section[] = [
     label: "Workflow Editor",
     short: "Workflow Editor",
     icon: "list",
-    enabled: false,
+    enabled: true,
     eyebrow: "Direct",
     description:
-      "Edit steps, captions, callouts, camera moves and transitions without touching YAML.",
+      "Inspect and configure the ordered workflow steps without touching YAML.",
   },
   {
     id: "narration",
@@ -116,7 +119,14 @@ function actionTone(action: string): string {
   }
 }
 
-export function Workspace({ project, sectionId, onNavigate, busy: _busy }: Props) {
+export function Workspace({
+  project,
+  sectionId,
+  onNavigate,
+  busy: _busy,
+  onWorkflowDirtyChange,
+  onWorkflowSaved,
+}: Props) {
   void _busy;
   const [copied, setCopied] = useState(false);
   const section = workspaceSections.find((item) => item.id === sectionId) ?? workspaceSections[0];
@@ -164,6 +174,12 @@ export function Workspace({ project, sectionId, onNavigate, busy: _busy }: Props
             copied={copied}
             onCopyPath={copyPath}
             onNavigate={onNavigate}
+          />
+        ) : section.id === "workflow" ? (
+          <WorkflowEditor
+            projectName={project.name}
+            onDirtyChange={onWorkflowDirtyChange}
+            onSaved={onWorkflowSaved}
           />
         ) : (
           <Upcoming section={section} />
@@ -268,9 +284,9 @@ function Overview({
             ))}
           </ol>
           <div className="card-foot">
-            <span className="muted">Editing steps arrives with the Workflow Editor.</span>
+            <span className="muted">Inspect each step in the Workflow Editor.</span>
             <button className="link-btn" onClick={() => onNavigate("workflow")}>
-              Preview the plan <Icon name="arrow-right" size={14} />
+              Open Workflow Editor <Icon name="arrow-right" size={14} />
             </button>
           </div>
         </article>
