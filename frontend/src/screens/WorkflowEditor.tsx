@@ -9,6 +9,7 @@ import {
   editorStatus,
 } from "./editorChrome";
 import { useInspectorScroll } from "./useInspectorScroll";
+import { revealCollectionItem } from "./collectionScroll";
 import {
   WORKFLOW_ACTIONS,
   actionNeedsScroll,
@@ -137,10 +138,16 @@ function clampSelection(index: number, length: number): number {
 
 export function WorkflowEditor({
   projectName,
+  focusStep = null,
+  onFocusApplied,
   onDirtyChange,
   onSaved,
 }: {
   projectName: string;
+  /** Optional step requested by contextual navigation (e.g. from Verification). */
+  focusStep?: number | null;
+  /** Called once the requested step has been applied or rejected. */
+  onFocusApplied?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   /** Notify the host so shared project views refresh after a confirmed save. */
   onSaved?: () => void;
@@ -162,6 +169,7 @@ export function WorkflowEditor({
   const [reloadError, setReloadError] = useState<string | null>(null);
   const requestId = useRef(0);
   const savingRef = useRef(false);
+  const pipelineListRef = useRef<HTMLOListElement | null>(null);
   const { ref: inspectorRef, requestScroll: requestInspectorScroll } =
     useInspectorScroll(selectedIndex);
   const selectStep = useCallback(
@@ -171,6 +179,16 @@ export function WorkflowEditor({
     },
     [requestInspectorScroll],
   );
+
+  // Keep the selected row visible inside the bounded step list, including
+  // when selection arrives from contextual navigation or validation links.
+  useEffect(() => {
+    revealCollectionItem(
+      pipelineListRef.current,
+      ".workflow-node.is-selected",
+      "vertical",
+    );
+  }, [selectedIndex, draftSteps.length]);
 
   const dirty = useMemo(
     () => isDraftDirty(draftSteps, baselineSteps),
@@ -215,6 +233,18 @@ export function WorkflowEditor({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Contextual navigation target (for example a failed verification step).
+  // Apply it only against a loaded document and hand control back exactly once.
+  useEffect(() => {
+    if (focusStep === null || focusStep === undefined) return;
+    if (!document) return;
+    if (focusStep >= 1 && focusStep <= document.workflow.length) {
+      setSelectedIndex(focusStep);
+      requestInspectorScroll();
+    }
+    onFocusApplied?.();
+  }, [focusStep, document, onFocusApplied, requestInspectorScroll]);
 
   // Report dirty state upward so application navigation can protect the draft.
   useEffect(() => {
@@ -558,7 +588,7 @@ export function WorkflowEditor({
               )}
             </div>
           </div>
-          <ul className="workflow-validation-list">
+          <ul className="workflow-validation-list scroll-collection">
             {summaryItems.map((item, position) => (
               <li
                 key={`${item.severity}-${item.stepIndex ?? "project"}-${position}`}
@@ -610,7 +640,7 @@ export function WorkflowEditor({
                 {steps.length} step{steps.length === 1 ? "" : "s"}
               </span>
             </div>
-            <ol className="workflow-pipeline">
+            <ol className="workflow-pipeline scroll-collection" ref={pipelineListRef}>
               {steps.map((step) => {
                 const effective = effectiveByIndex.get(step.index);
                 const issues = validateDraftStep(step);

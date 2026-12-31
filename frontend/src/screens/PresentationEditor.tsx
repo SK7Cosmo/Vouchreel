@@ -14,6 +14,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { EditorActionBar } from "./EditorActionBar";
 import { editorSaveDisabledReason, editorStatus } from "./editorChrome";
 import { useInspectorScroll } from "./useInspectorScroll";
+import { revealCollectionItem } from "./collectionScroll";
 import {
   ANNOTATION_PLACEMENTS,
   CAMERA_EASINGS,
@@ -241,6 +242,9 @@ export function PresentationEditor({
   const [reloadError, setReloadError] = useState<string | null>(null);
   const requestId = useRef(0);
   const savingRef = useRef(false);
+  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const storyboardListRef = useRef<HTMLOListElement | null>(null);
+  const hasDraft = draft !== null;
   const { ref: inspectorRef, requestScroll: requestInspectorScroll } =
     useInspectorScroll(selectedKey);
   const selectScene = useCallback(
@@ -250,6 +254,22 @@ export function PresentationEditor({
     },
     [requestInspectorScroll],
   );
+
+  // Keep the selected scene visible in both the horizontal timeline strip and
+  // the bounded story-order list without moving the page.
+  useEffect(() => {
+    if (!hasDraft) return;
+    revealCollectionItem(
+      timelineScrollRef.current,
+      ".presentation-timeline-tile.is-selected",
+      "horizontal",
+    );
+    revealCollectionItem(
+      storyboardListRef.current,
+      ".presentation-story-item.is-selected",
+      "vertical",
+    );
+  }, [selectedKey, hasDraft]);
 
   const dirty = useMemo(
     () => (draft && baseline ? isPresentationDirty(draft, baseline) : false),
@@ -795,7 +815,7 @@ export function PresentationEditor({
               )}
             </div>
           </div>
-          <ul className="workflow-validation-list">
+          <ul className="workflow-validation-list scroll-collection">
             {summaryItems.map((item, position) => (
               <li
                 key={`${item.severity}-${item.sceneKey ?? "project"}-${position}`}
@@ -838,7 +858,10 @@ export function PresentationEditor({
           that is measured when the workflow runs; no capture or rendered preview
           is generated here.
         </p>
-        <div className="presentation-timeline-scroll">
+        <div
+          className="presentation-timeline-scroll scroll-collection-x"
+          ref={timelineScrollRef}
+        >
           <div className="presentation-timeline-track">
             <button
               type="button"
@@ -909,7 +932,10 @@ export function PresentationEditor({
               {draft.scenes.length} scene{draft.scenes.length === 1 ? "" : "s"}
             </span>
           </div>
-          <ol className="presentation-storyboard-list">
+          <ol
+            className="presentation-storyboard-list scroll-collection"
+            ref={storyboardListRef}
+          >
             {draft.scenes.map((scene, index) => {
               const isSelected = selectedScene?.key === scene.key;
               const sceneIssues = validateScene(scene);
@@ -1626,7 +1652,7 @@ function SceneInspector({
             Cue times are scene-relative seconds.
           </p>
         ) : (
-          <ul className="presentation-item-list">
+          <ul className="presentation-item-list scroll-collection">
             {scene.cues.map((cue, index) => {
               const cueId = `${id}-cue-${cue.id}`;
               const errors = cueErrorsFor(cue.id);
@@ -1753,7 +1779,7 @@ function SceneInspector({
             until you add one.
           </p>
         ) : (
-          <ul className="presentation-item-list">
+          <ul className="presentation-item-list scroll-collection">
             {scene.annotations.map((annotation, index) => {
               const annotationId = `${id}-annotation-${annotation.id}`;
               const errors = annotationErrorsFor(annotation.id);

@@ -83,15 +83,26 @@ export default function App() {
   }, []);
 
   const navigateSection = useCallback(
-    (next: SectionId) => {
-      if (view === "workspace" && sectionId === next) return;
+    (next: SectionId, onEnter?: () => void) => {
+      if (view === "workspace" && sectionId === next) {
+        onEnter?.();
+        return;
+      }
       guardNavigation(() => {
         setSectionId(next);
         setView("workspace");
+        onEnter?.();
       });
     },
     [guardNavigation, sectionId, view],
   );
+
+  const goDashboard = useCallback(() => {
+    guardNavigation(() => {
+      setActionError(null);
+      setView("dashboard");
+    });
+  }, [guardNavigation]);
 
   const bootstrap = useCallback(async () => {
     setBootError(null);
@@ -212,7 +223,7 @@ export default function App() {
           <span className="nav-group-label">Studio</span>
           <button
             className={`nav-item ${view === "dashboard" ? "is-active" : ""}`}
-            onClick={() => guardNavigation(() => setView("dashboard"))}
+            onClick={goDashboard}
             aria-current={view === "dashboard" ? "page" : undefined}
             title="Dashboard"
           >
@@ -325,6 +336,7 @@ export default function App() {
         project={project}
         sectionId={sectionId}
         onNavigate={navigateSection}
+        onDashboard={goDashboard}
         busy={busy}
         onWorkflowDirtyChange={setWorkflowDirty}
         onWorkflowSaved={() => void refreshCurrentProject()}

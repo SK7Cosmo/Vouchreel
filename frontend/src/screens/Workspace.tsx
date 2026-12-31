@@ -1,13 +1,15 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { ProjectDetail } from "../types";
 import { Icon, type IconName } from "../icons";
 import { WorkflowEditor } from "./WorkflowEditor";
 import { PresentationEditor } from "./PresentationEditor";
+import { VerificationEditor } from "./VerificationEditor";
 
 interface Props {
   project: ProjectDetail;
   sectionId: SectionId;
-  onNavigate: (section: SectionId) => void;
+  onNavigate: (section: SectionId, onEnter?: () => void) => void;
+  onDashboard: () => void;
   busy: boolean;
   onWorkflowDirtyChange?: (dirty: boolean) => void;
   onWorkflowSaved?: () => void;
@@ -89,7 +91,7 @@ export const workspaceSections: Section[] = [
     label: "Verification",
     short: "Verification",
     icon: "shield",
-    enabled: false,
+    enabled: true,
     eyebrow: "Evidence",
     description:
       "Run the workflow for assertion evidence and review the verification report.",
@@ -126,6 +128,7 @@ export function Workspace({
   project,
   sectionId,
   onNavigate,
+  onDashboard,
   busy: _busy,
   onWorkflowDirtyChange,
   onWorkflowSaved,
@@ -134,7 +137,19 @@ export function Workspace({
 }: Props) {
   void _busy;
   const [copied, setCopied] = useState(false);
+  const [workflowFocusStep, setWorkflowFocusStep] = useState<number | null>(null);
   const section = workspaceSections.find((item) => item.id === sectionId) ?? workspaceSections[0];
+
+  // Contextual navigation from the Verification report into the Workflow
+  // Editor: the focus target is only handed over once the guarded navigation
+  // actually commits, so cancelling a discard prompt never leaves it pending.
+  const openWorkflowStep = useCallback(
+    (step: number) => {
+      onNavigate("workflow", () => setWorkflowFocusStep(step));
+    },
+    [onNavigate],
+  );
+  const clearWorkflowFocus = useCallback(() => setWorkflowFocusStep(null), []);
 
   const stats = useMemo(() => {
     const assertions = project.workflow.reduce((total, step) => total + step.assertions, 0);
@@ -155,13 +170,46 @@ export function Workspace({
   return (
     <div className="page">
       <header className="workspace-top glass">
-        <div className="breadcrumbs">
-          <span className="crumb">Dashboard</span>
-          <Icon name="chevron" size={13} />
-          <span className="crumb">{project.name}</span>
-          <Icon name="chevron" size={13} />
-          <span className="crumb crumb-current">{section.short}</span>
-        </div>
+        <nav className="breadcrumbs" aria-label="Breadcrumb">
+          <ol className="breadcrumb-list">
+            <li className="breadcrumb-item">
+              <button type="button" className="crumb crumb-link" onClick={onDashboard}>
+                Dashboard
+              </button>
+            </li>
+            <li className="breadcrumb-sep" aria-hidden="true">
+              <Icon name="chevron" size={13} />
+            </li>
+            <li className="breadcrumb-item">
+              {section.id === "overview" ? (
+                <span className="crumb crumb-current" aria-current="page">
+                  {project.name}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="crumb crumb-link"
+                  onClick={() => onNavigate("overview")}
+                  title={`${project.name} overview`}
+                >
+                  {project.name}
+                </button>
+              )}
+            </li>
+            {section.id !== "overview" && (
+              <>
+                <li className="breadcrumb-sep" aria-hidden="true">
+                  <Icon name="chevron" size={13} />
+                </li>
+                <li className="breadcrumb-item">
+                  <span className="crumb crumb-current" aria-current="page">
+                    {section.short}
+                  </span>
+                </li>
+              </>
+            )}
+          </ol>
+        </nav>
         <div className="workspace-top-meta">
           <span className="chip chip-accent">
             <span className="status-dot" aria-hidden="true" />
@@ -183,6 +231,8 @@ export function Workspace({
         ) : section.id === "workflow" ? (
           <WorkflowEditor
             projectName={project.name}
+            focusStep={workflowFocusStep}
+            onFocusApplied={clearWorkflowFocus}
             onDirtyChange={onWorkflowDirtyChange}
             onSaved={onWorkflowSaved}
           />
@@ -191,6 +241,12 @@ export function Workspace({
             projectName={project.name}
             onDirtyChange={onPresentationDirtyChange}
             onSaved={onPresentationSaved}
+          />
+        ) : section.id === "verification" ? (
+          <VerificationEditor
+            projectName={project.name}
+            projectStepCount={project.stepCount}
+            onOpenWorkflowStep={openWorkflowStep}
           />
         ) : (
           <Upcoming section={section} />
@@ -272,7 +328,7 @@ function Overview({
               {project.stepCount} step{project.stepCount === 1 ? "" : "s"}
             </span>
           </div>
-          <ol className="workflow-list">
+          <ol className="workflow-list scroll-collection">
             {project.workflow.map((step) => (
               <li key={step.index} className="workflow-row">
                 <span className="workflow-index mono">{String(step.index).padStart(2, "0")}</span>

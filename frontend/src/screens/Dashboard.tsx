@@ -1,5 +1,10 @@
+import { useMemo, useState } from "react";
 import type { AppInfo, RecentProject } from "../types";
 import { Icon, type IconName } from "../icons";
+import {
+  filterRecentProjects,
+  type ProjectAvailabilityFilter,
+} from "./dashboardFilter";
 
 interface Props {
   info: AppInfo | null;
@@ -61,6 +66,19 @@ export function Dashboard({
   actionError,
   onDismissError,
 }: Props) {
+  const [query, setQuery] = useState("");
+  const [availability, setAvailability] =
+    useState<ProjectAvailabilityFilter>("all");
+  const filtered = useMemo(
+    () => filterRecentProjects(recent, query, availability),
+    [recent, query, availability],
+  );
+  const filtering = query.trim() !== "" || availability !== "all";
+  const clearFilters = () => {
+    setQuery("");
+    setAvailability("all");
+  };
+
   return (
     <div className="page dashboard">
       <main className="dashboard-main">
@@ -131,6 +149,57 @@ export function Dashboard({
                 <Icon name="refresh" size={16} />
               </button>
             </div>
+            {recent.length > 0 && (
+              <>
+                <div className="recent-toolbar">
+                  <div className="recent-filter-field">
+                    <input
+                      type="search"
+                      className="input recent-filter-input"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      placeholder="Filter by project name or path"
+                      aria-label="Filter recent projects by name or path"
+                    />
+                    {query !== "" && (
+                      <button
+                        type="button"
+                        className="icon-btn recent-filter-clear"
+                        onClick={() => setQuery("")}
+                        aria-label="Clear project filter"
+                        title="Clear filter"
+                      >
+                        <Icon name="close" size={13} />
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    className="input workflow-select recent-filter-select"
+                    value={availability}
+                    onChange={(event) =>
+                      setAvailability(event.target.value as ProjectAvailabilityFilter)
+                    }
+                    aria-label="Filter recent projects by folder availability"
+                  >
+                    <option value="all">All projects</option>
+                    <option value="available">Available folders</option>
+                    <option value="missing">Missing folders</option>
+                  </select>
+                </div>
+                <div className="recent-library-meta">
+                  <span className="muted" aria-live="polite">
+                    {filtered.length === recent.length
+                      ? `${recent.length} project${recent.length === 1 ? "" : "s"}`
+                      : `Showing ${filtered.length} of ${recent.length} projects`}
+                  </span>
+                  {filtering && (
+                    <button type="button" className="link-btn" onClick={clearFilters}>
+                      Clear filters
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
             {recent.length === 0 ? (
               <div className="empty-state">
                 <div className="empty-orbit" aria-hidden="true">
@@ -147,9 +216,18 @@ export function Dashboard({
                   </button>
                 </div>
               </div>
+            ) : filtered.length === 0 ? (
+              <div className="recent-no-match">
+                <p className="muted">
+                  No projects match the current filter.
+                </p>
+                <button type="button" className="btn btn-quiet btn-small" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              </div>
             ) : (
-              <ul className="recent-list">
-                {recent.map((item) => (
+              <ul className="recent-list scroll-collection">
+                {filtered.map((item) => (
                   <li key={item.path}>
                     <button
                       className="recent-row"

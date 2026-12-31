@@ -8,6 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "check:workflow-draft": "node scripts/check-workflow-draft.mjs",
     "check:presentation-draft": "node scripts/check-presentation-draft.mjs",
+    "check:verification-presentation": "node scripts/check-verification-presentation.mjs",
+    "check:layout-utilities": "node scripts/check-layout-utilities.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
