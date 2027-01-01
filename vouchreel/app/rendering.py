@@ -137,14 +137,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _saved_project_hash(project_path: Path) -> str:
-    """Hash the project loaded from the saved YAML file, never the session view."""
+def _load_saved_project(project_path: Path):
+    """Load the project from the saved YAML file, never the session view."""
     try:
         if not project_path.is_file():
             raise NotFoundError(
                 "the saved project file was not found", code="project_not_found"
             )
-        project = load_project(project_path)
+        return load_project(project_path)
     except AppError:
         raise
     except FileNotFoundError as error:
@@ -160,7 +160,11 @@ def _saved_project_hash(project_path: Path) -> str:
             "the saved project file is not a valid Vouchreel configuration",
             code="invalid_project",
         ) from error
-    return _project_hash(project)
+
+
+def _saved_project_hash(project_path: Path) -> str:
+    """Hash the project loaded from the saved YAML file, never the session view."""
+    return _project_hash(_load_saved_project(project_path))
 
 
 def _verify_saved_project(project_path: Path, expected_sha256: str) -> None:
@@ -991,8 +995,10 @@ class RenderService:
             session = self._projects.current()
             if session is None:
                 raise ConflictError("no project is open", code="no_project")
+            project_path = session.path
+            project = _load_saved_project(project_path)
             try:
-                result = self._preflight_runner(session.project, session.path)
+                result = self._preflight_runner(project, project_path)
             except Exception as error:  # defensive boundary: never leak details
                 print(
                     "[vouchreel] render preflight failed: "
@@ -1005,7 +1011,7 @@ class RenderService:
             warnings = sum(1 for check in checks if check["status"] == "WARNING")
             return {
                 "checkedAt": _now(),
-                "projectSha256": _project_hash(session.project),
+                "projectSha256": _project_hash(project),
                 "ready": blocking == 0 and narration["ready"],
                 "blockingCount": blocking,
                 "warningCount": warnings,

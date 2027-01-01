@@ -905,6 +905,7 @@ def test_missing_invalid_and_unreadable_saved_file_are_safe_errors(apps, monkeyp
     for method, path, body in [
         ("GET", "/api/projects/render", None),
         ("POST", "/api/projects/render/run", {}),
+        ("GET", "/api/projects/render/preflight", None),
     ]:
         status, response = request(application, method, path, body)
         assert status == 400
@@ -925,6 +926,7 @@ def test_missing_invalid_and_unreadable_saved_file_are_safe_errors(apps, monkeyp
         for method, path, body in [
             ("GET", "/api/projects/render", None),
             ("POST", "/api/projects/render/run", {}),
+            ("GET", "/api/projects/render/preflight", None),
         ]:
             status, response = request(application, method, path, body)
             assert status == 404
@@ -939,6 +941,7 @@ def test_missing_invalid_and_unreadable_saved_file_are_safe_errors(apps, monkeyp
     for method, path, body in [
         ("GET", "/api/projects/render", None),
         ("POST", "/api/projects/render/run", {}),
+        ("GET", "/api/projects/render/preflight", None),
     ]:
         status, response = request(application, method, path, body)
         assert status == 404
@@ -1124,8 +1127,52 @@ def test_preflight_ready_environment(apps):
         "message": None,
     }
     assert len(calls) == 1
-    assert calls[0][0] is application.projects.current().project
+    assert calls[0][0] == application.projects.current().project
+    assert calls[0][0] is not application.projects.current().project
     assert calls[0][1].resolve() == (project_dir / "workflow.yaml").resolve()
+    assert str(project_dir) not in json.dumps(payload)
+
+
+def test_preflight_uses_saved_project_after_external_edit(apps):
+    seen = []
+
+    def preflight_runner(project, project_path):
+        seen.append((project, project_path, project.workflow[0].caption))
+        return _preflight_result(
+            [
+                {
+                    "name": "FFmpeg",
+                    "status": "PASS",
+                    "message": "ffmpeg ready",
+                    "remediation": None,
+                }
+            ]
+        )
+
+    application, project_dir = apps(
+        lambda p, o: succeeded_evidence(o), preflight_runner=preflight_runner
+    )
+    stale_hash = _project_hash(application.projects.current().project)
+    rewrite_saved_caption(project_dir, "Externally edited before preflight")
+    saved_hash = _project_hash(load_project(project_dir / "workflow.yaml"))
+    assert saved_hash != stale_hash
+
+    status, payload = request(
+        application, "GET", "/api/projects/render/preflight"
+    )
+    assert status == 200
+    preflight = payload["preflight"]
+    assert preflight["projectSha256"] == saved_hash
+    assert preflight["projectSha256"] != stale_hash
+    assert preflight["projectSha256"] == _project_hash(
+        load_project(project_dir / "workflow.yaml")
+    )
+    assert len(seen) == 1
+    seen_project, seen_path, caption = seen[0]
+    assert seen_path.resolve() == (project_dir / "workflow.yaml").resolve()
+    assert caption == "Externally edited before preflight"
+    assert seen_project.workflow[0].caption == "Externally edited before preflight"
+    assert seen_project is not application.projects.current().project
     assert str(project_dir) not in json.dumps(payload)
 
 
@@ -1594,6 +1641,47 @@ def test_artifact_full_get_head_and_range_requests(apps):
         payload = json_payload(headers, body)
         assert payload["error"]["code"] == "range_not_satisfiable"
         assert str(project_dir) not in json.dumps(payload)
+
+
+def test_artifact_excessively_long_range_values_are_416(apps):
+    content = b"0123456789abcdef"
+
+    def runner(project_path, output_dir):
+        evidence = succeeded_evidence(output_dir, marker="range")
+        (output_dir / "walkthrough.mp4").write_bytes(content)
+        evidence["bytes"] = len(content)
+        return evidence
+
+    application, project_dir = apps(runner)
+    run_id = render_succeeded(application)
+    path = f"/api/projects/render/runs/{run_id}/artifacts/video"
+    huge = "9" * 5000
+    over_bound = "9" * 25
+    headers = [
+        f"bytes={huge}-",
+        f"bytes={huge}-{huge}",
+        f"bytes=0-{huge}",
+        f"bytes=-{huge}",
+        f"bytes={over_bound}-",
+        f"bytes=0-{over_bound}",
+        f"bytes=-{over_bound}",
+    ]
+    for header in headers:
+        status, response_headers, body = binary_request(
+            application, "GET", path, headers={"Range": header}
+        )
+        assert status == 416, header[:40]
+        assert response_headers["content-range"] == "bytes */16"
+        payload = json_payload(response_headers, body)
+        assert payload["error"]["code"] == "range_not_satisfiable"
+        assert str(project_dir) not in json.dumps(payload)
+
+    status, response_headers, body = binary_request(
+        application, "HEAD", path, headers={"Range": f"bytes=0-{huge}"}
+    )
+    assert status == 416
+    assert body == b""
+    assert response_headers["content-range"] == "bytes */16"
 
 
 def test_artifact_large_file_streams_without_read_bytes(apps, monkeypatch):

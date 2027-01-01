@@ -51,7 +51,8 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
 }
-_RANGE_PATTERN = re.compile(r"^bytes=(\d*)-(\d*)$", re.IGNORECASE)
+_RANGE_PATTERN = re.compile(r"^bytes=([0-9]*)-([0-9]*)$", re.IGNORECASE)
+_RANGE_MAX_DIGITS = 20
 _ARTIFACT_CHUNK_SIZE = 64 * 1024
 
 
@@ -67,6 +68,16 @@ def _parse_artifact_path(path: str) -> tuple[str, str] | None:
     return unquote(parts[5]), unquote(parts[7])
 
 
+def _range_number(text: str) -> int | None:
+    """Parse a bounded non-negative decimal range component."""
+    if not text or len(text) > _RANGE_MAX_DIGITS:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 def _parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
     """Parse a single ``bytes=start-end`` range, or return ``None``."""
     match = _RANGE_PATTERN.fullmatch(header.strip())
@@ -76,18 +87,18 @@ def _parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
     if not start_text and not end_text:
         return None
     if not start_text:
-        suffix = int(end_text)
-        if suffix <= 0:
+        suffix = _range_number(end_text)
+        if suffix is None or suffix <= 0:
             return None
         start = max(0, size - suffix)
         return start, size - 1
-    start = int(start_text)
-    if start >= size:
+    start = _range_number(start_text)
+    if start is None or start >= size:
         return None
     if not end_text:
         return start, size - 1
-    end = int(end_text)
-    if end < start:
+    end = _range_number(end_text)
+    if end is None or end < start:
         return None
     return start, min(end, size - 1)
 
