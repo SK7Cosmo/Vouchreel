@@ -211,3 +211,56 @@ def test_concurrent_run_is_refused_and_failure_is_safe(tmp_path):
     finally:
         gate.set()
         application.shutdown()
+
+
+def make_directory_link(link: Path, target: Path) -> bool:
+    import os
+
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target, target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError):
+        pass
+    if hasattr(os, "name") and os.name == "nt":
+        try:
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+            return True
+        except (OSError, ImportError):
+            pass
+    return False
+
+
+def test_verification_output_root_link_is_rejected_for_run_and_discovery(gui, tmp_path):
+    outside = tmp_path / "outside-verification"
+    outside.mkdir()
+    link = gui.project_dir / "output" / "verification"
+    if not make_directory_link(link, outside):
+        pytest.skip("directory symlinks and junctions are not available")
+
+    status, payload = request(gui, "POST", "/api/projects/verification/run", {})
+    assert status == 500
+    assert payload["error"]["code"] == "verification_output_error"
+    assert not any(outside.iterdir())
+    assert str(gui.project_dir) not in json.dumps(payload)
+    assert "Traceback" not in json.dumps(payload)
+
+    status, payload = request(gui, "GET", "/api/projects/verification")
+    assert status == 200
+    assert payload["verification"]["available"] is False
+
+
+def test_verification_discovery_ignores_linked_run_directory(gui, tmp_path):
+    outside = tmp_path / "outside-run"
+    outside.mkdir()
+    (outside / "verification-report.json").write_text(
+        json.dumps({"not": "a verification report"}), encoding="utf-8"
+    )
+    link = gui.project_dir / "output" / "verification" / "run-escape"
+    if not make_directory_link(link, outside):
+        pytest.skip("directory symlinks and junctions are not available")
+    status, payload = request(gui, "GET", "/api/projects/verification")
+    assert status == 200
+    assert payload["verification"]["available"] is False

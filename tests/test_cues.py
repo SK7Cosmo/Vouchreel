@@ -216,11 +216,11 @@ def test_multiple_cues_in_one_scene_ass_and_srt_timing(tmp_path):
     chapters = ass_dialogues(ass, "Chapter")
     captions = ass_dialogues(ass, "Caption")
     assert chapters == [
-        "Dialogue: 0,00:00:05.00,00:00:09.00,Chapter,,0,0,72,,{\\fs24}CHAPTER"
+        "Dialogue: 0,00:00:05.00,00:00:09.00,Chapter,,0,0,63,,{\\fs24}CHAPTER"
     ]
     assert captions == [
-        "Dialogue: 0,00:00:06.00,00:00:07.00,Caption,,0,0,26,,{\\fs32}First cue.",
-        "Dialogue: 0,00:00:07.50,00:00:08.50,Caption,,0,0,26,,{\\fs32}Second cue.",
+        "Dialogue: 0,00:00:06.00,00:00:07.00,Caption,,0,0,16,,{\\fs36}First cue.",
+        "Dialogue: 0,00:00:07.50,00:00:08.50,Caption,,0,0,16,,{\\fs36}Second cue.",
     ]
     # SRT includes the opening-card offset; ASS stays body-relative.
     assert srt == (
@@ -238,7 +238,7 @@ def test_multiple_cues_in_one_scene_ass_and_srt_timing(tmp_path):
     assert [(cue.start, cue.end) for cue in plans[0].cues] == [(6.0, 7.0), (7.5, 8.5)]
     assert all(plan.size == CAPTION_SIZE for plan in plans[0].cues)
     assert plans[0].chapter == "CHAPTER"
-    assert plans[0].chapter_margin == 72
+    assert plans[0].chapter_margin == 63
 
 
 def test_cues_across_multiple_scenes_and_chapters(tmp_path):
@@ -254,8 +254,8 @@ def test_cues_across_multiple_scenes_and_chapters(tmp_path):
     ]
     ass, srt, _ = export(project, scenes, tmp_path)
     assert len(ass_dialogues(ass, "Chapter")) == 2
-    assert "00:00:00.00,00:00:04.00,Chapter,,0,0,72,,{\\fs24}ONE" in ass
-    assert "00:00:04.00,00:00:08.00,Chapter,,0,0,72,,{\\fs24}TWO" in ass
+    assert "00:00:00.00,00:00:04.00,Chapter,,0,0,63,,{\\fs24}ONE" in ass
+    assert "00:00:04.00,00:00:08.00,Chapter,,0,0,63,,{\\fs24}TWO" in ass
     captions = ass_dialogues(ass, "Caption")
     assert [line.split(",", 3)[1:3] for line in captions] == [
         ["00:00:00.50", "00:00:01.50"],
@@ -303,7 +303,7 @@ def test_empty_cue_list_keeps_legacy_caption_output_byte_identical(tmp_path):
     assert first[0] == second[0]
     assert first[1] == second[1]
     ass, srt, plans = second
-    assert "Dialogue: 0,00:00:01.00,00:00:03.00,Caption,,0,0,26,,{\\fs32}Legacy caption." in ass
+    assert "Dialogue: 0,00:00:01.00,00:00:03.00,Caption,,0,0,16,,{\\fs36}Legacy caption." in ass
     assert srt == "1\n00:00:03,000 --> 00:00:05,000\nLegacy caption.\n"
     assert plans[0].cues == []
 

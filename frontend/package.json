@@ -11,6 +11,7 @@
     "check:verification-presentation": "node scripts/check-verification-presentation.mjs",
     "check:export-presentation": "node scripts/check-export-presentation.mjs",
     "check:layout-utilities": "node scripts/check-layout-utilities.mjs",
+    "check:dialog-requests": "node scripts/check-dialog-requests.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, ApiError, errorMessage } from "../api";
+import { DialogRequestGate, resolveDialogOutcome } from "../dialogRequest";
 import type { WorkflowDocument } from "../types";
 import { Icon } from "../icons";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -2220,15 +2221,20 @@ function BrandEditor({
 }) {
   const [fontError, setFontError] = useState<string | null>(null);
   const [fontBusy, setFontBusy] = useState(false);
+  const fontGate = useRef(new DialogRequestGate()).current;
   const selection = brandingFontSelection(branding);
 
   const chooseCustomFont = async () => {
-    if (fontBusy) return;
+    if (!fontGate.begin()) return;
     setFontBusy(true);
     setFontError(null);
     try {
-      const picked = await api.chooseFont();
-      if (!picked.path) return;
+      const picked = resolveDialogOutcome(await api.chooseFont());
+      if (picked.kind === "cancelled") return;
+      if (picked.kind === "failed") {
+        setFontError(picked.message);
+        return;
+      }
       const stored = await api.uploadFont(picked.path);
       const patch: Partial<DraftBranding> = { fontFile: stored.font.path };
       if (!isSupportedFont(branding.font)) {
@@ -2238,6 +2244,7 @@ function BrandEditor({
     } catch (error) {
       setFontError(errorMessage(error));
     } finally {
+      fontGate.end();
       setFontBusy(false);
     }
   };

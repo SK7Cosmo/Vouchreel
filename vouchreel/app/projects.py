@@ -23,6 +23,12 @@ from PIL import ImageFont
 from ..config import Project, load_project
 from ..fonts import SUPPORTED_FONTS
 from .errors import AppError, ConflictError, NotFoundError, ValidationError
+from .file_policy import (
+    PathPolicyError,
+    is_filesystem_link,
+    resolve_contained_directory,
+    resolve_project_reference,
+)
 from .persistence import (
     PROJECT_FILENAME,
     atomic_write_bytes,
@@ -317,7 +323,17 @@ class ProjectService:
     def _branding_sidecar(session: ProjectSession) -> tuple[str, Path] | None:
         reference = session.document.get("branding")
         if isinstance(reference, str) and reference.strip():
-            return reference, (session.path.parent / reference)
+            try:
+                sidecar_path = resolve_project_reference(
+                    session.path.parent,
+                    reference,
+                    label="branding sidecar reference",
+                )
+            except PathPolicyError as error:
+                raise ValidationError(
+                    error.message, code="invalid_project"
+                ) from error
+            return reference, sidecar_path
         return None
 
     def _branding_raw(self, session: ProjectSession) -> dict[str, Any]:
@@ -474,30 +490,51 @@ class ProjectService:
                     code="invalid_font",
                 ) from error
 
-            fonts_directory = session.path.parent / FONTS_DIRECTORY
             try:
-                if source.resolve().parent == fonts_directory.resolve():
+                fonts_directory = resolve_contained_directory(
+                    session.path.parent,
+                    FONTS_DIRECTORY,
+                    label="project fonts folder",
+                    create=False,
+                )
+            except PathPolicyError as error:
+                raise ValidationError(error.message, code="invalid_font_path") from error
+            if fonts_directory is not None:
+                try:
+                    same_folder = source.resolve().parent == fonts_directory
+                except OSError:
+                    same_folder = False
+                if (
+                    same_folder
+                    and not is_filesystem_link(source)
+                    and source.name
+                ):
                     return {
                         "path": f"{FONTS_DIRECTORY}/{source.name}",
                         "name": source.name,
                         "originalName": source.name,
                     }
-            except OSError:
-                pass
             safe_name = _safe_font_filename(source.name, extension)
             try:
-                fonts_directory.mkdir(parents=True, exist_ok=True)
-            except OSError as error:
+                fonts_directory = resolve_contained_directory(
+                    session.path.parent,
+                    FONTS_DIRECTORY,
+                    label="project fonts folder",
+                    create=True,
+                )
+            except PathPolicyError as error:
+                raise ValidationError(error.message, code="invalid_font_path") from error
+            if fonts_directory is None:  # pragma: no cover - create=True guarantees a path
                 raise AppError(
                     "could not create the project fonts folder",
                     code="font_write_error",
                     status=500,
-                ) from error
+                )
             candidate = fonts_directory / safe_name
-            if candidate.exists():
+            if candidate.exists() or is_filesystem_link(candidate):
                 stem = Path(safe_name).stem
                 counter = 2
-                while candidate.exists():
+                while candidate.exists() or is_filesystem_link(candidate):
                     candidate = fonts_directory / f"{stem}-{counter}{extension}"
                     counter += 1
             try:

@@ -159,6 +159,12 @@ export interface StoredFont {
   originalName: string;
 }
 
+/** Typed result of a native file/folder dialog request. */
+export type DialogOutcome =
+  | { outcome: "selected"; path: string }
+  | { outcome: "cancelled" }
+  | { outcome: "failed"; code: string; message: string };
+
 export interface ProjectPreview {
   ok: boolean;
   name: string;

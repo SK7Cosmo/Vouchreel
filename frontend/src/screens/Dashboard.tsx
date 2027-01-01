@@ -14,6 +14,7 @@ interface Props {
   onPickProject: () => Promise<void>;
   onRefreshRecent: () => void;
   busy: boolean;
+  pickingProject: boolean;
   actionError: string | null;
   onDismissError: () => void;
 }
@@ -63,6 +64,7 @@ export function Dashboard({
   onPickProject,
   onRefreshRecent,
   busy,
+  pickingProject,
   actionError,
   onDismissError,
 }: Props) {
@@ -115,7 +117,7 @@ export function Dashboard({
               </button>
               <button className="btn btn-ghost" onClick={() => void onPickProject()} disabled={busy}>
                 <Icon name="folder" size={17} />
-                Open project
+                {pickingProject ? "Opening..." : "Open project"}
               </button>
             </div>
           </div>
@@ -278,7 +280,8 @@ export function Dashboard({
               <p>Choose a project folder or workflow YAML file with the native file picker.</p>
               <div className="action-row">
                 <button className="btn btn-quiet" onClick={() => void onPickProject()} disabled={busy}>
-                  Browse files <Icon name="folder" size={16} />
+                  {pickingProject ? "Opening..." : "Browse files"}{" "}
+                  <Icon name="folder" size={16} />
                 </button>
               </div>
             </article>

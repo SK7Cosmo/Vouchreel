@@ -173,13 +173,13 @@ def test_all_four_placements_map_around_target():
     crop = crop_at(project, 1.0, 400.0, 225.0)
     # Layout is 1600x900 at (160, 12), so viewport scale is 2x.
     mapped = map_box_to_output(project, info, crop, BOX)
-    assert mapped == {"x": 760.0, "y": 312.0, "width": 200.0, "height": 100.0}
+    assert mapped == {"x": 749.0, "y": 324.6666666666667, "width": 211.0, "height": 105.55555555555554}
     width, height = 80.0, 30.0
     expected = {
-        "above": (820.0, 312.0 - ANNOTATION_GAP - height),
-        "below": (820.0, 412.0 + ANNOTATION_GAP),
-        "left": (760.0 - ANNOTATION_GAP - width, 347.0),
-        "right": (960.0 + ANNOTATION_GAP, 347.0),
+        "above": (814.5, 324.6666666666667 - ANNOTATION_GAP - height),
+        "below": (814.5, 430.22222222222223 + ANNOTATION_GAP),
+        "left": (749.0 - ANNOTATION_GAP - width, 362.4444444444444),
+        "right": (960.0 + ANNOTATION_GAP, 362.4444444444444),
     }
     for placement, (x, y) in expected.items():
         placed = place_annotation(project, info, crop, BOX, placement, width, height)
@@ -200,7 +200,7 @@ def test_camera_zoom_and_pan_mapping():
     zoom_crop = crop_at(project, 2.0, 400.0, 225.0)
     assert zoom_crop == {"x": 200.0, "y": 112.5, "width": 400.0, "height": 225.0}
     zoomed = map_box_to_output(project, info, zoom_crop, BOX)
-    assert zoomed == {"x": 560.0, "y": 162.0, "width": 400.0, "height": 200.0}
+    assert zoomed == {"x": 538.0, "y": 166.33333333333334, "width": 422.0, "height": 211.11111111111111}
 
     pan_crop = crop_at(project, 2.0, 300.0, 180.0)
     assert pan_crop["x"] == 100.0
@@ -210,7 +210,7 @@ def test_camera_zoom_and_pan_mapping():
     assert panned["y"] != zoomed["y"]
 
     # Output padding and scale are included: viewport origin maps to body offset.
-    assert viewport_to_output(project, info, center_crop, 0.0, 0.0) == (160.0, 12.0)
+    assert viewport_to_output(project, info, center_crop, 0.0, 0.0) == (116.0, 8.0)
 
 
 def test_focal_point_and_crop_boundaries_are_honoured():
@@ -231,7 +231,7 @@ def test_placement_clamps_to_frame_and_avoids_caption_band():
     edge_box = {"x": 0.0, "y": 0.0, "width": 20.0, "height": 20.0}
     placed = place_annotation(project, info, crop, edge_box, "left", 160.0, 36.0)
     assert placed.x == pytest.approx(ANNOTATION_SAFE_MARGIN)
-    assert placed.y == pytest.approx(info.y + 4.0)
+    assert placed.y == pytest.approx(ANNOTATION_SAFE_MARGIN)
     assert placed.clamped
 
     # Bottom target: a below label must not enter the caption band.

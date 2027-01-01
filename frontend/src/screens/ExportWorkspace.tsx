@@ -15,12 +15,14 @@ import {
   evaluatePreflight,
   formatBytes,
   formatDuration,
+  isKeyframeArtifact,
   openFolderErrorMessage,
   preflightCheckTone,
   renderActionState,
   renderStartErrorMessage,
   runIsStale,
   shouldPollRender,
+  sortKeyframes,
   stageStateList,
 } from "./exportPresentation";
 
@@ -776,6 +778,34 @@ function ArtifactSection({
     }
   };
 
+  const keyframes = sortKeyframes(artifacts.filter(isKeyframeArtifact));
+  const supporting = artifacts.filter((artifact) => !isKeyframeArtifact(artifact));
+  const artifactActions = (artifact: RenderArtifact, allowView = true) => {
+    const kind = artifactViewKind(artifact);
+    return (
+      <>
+        {allowView && (kind === "text" || kind === "image") && (
+          <button
+            type="button"
+            className="btn btn-small btn-quiet"
+            onClick={() => view(artifact)}
+          >
+            {selectedKey === artifact.key ? "Close" : "View"}
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn btn-small btn-quiet"
+          onClick={() => void download(artifact)}
+          disabled={downloadingKey === artifact.key}
+        >
+          <Icon name="file" size={13} />
+          {downloadingKey === artifact.key ? "Downloading…" : "Download"}
+        </button>
+      </>
+    );
+  };
+
   return (
     <section className="card export-card" aria-label="Output artifacts">
       <div className="card-head">
@@ -796,55 +826,46 @@ function ArtifactSection({
         </div>
       )}
 
-      <ul className="export-artifact-list">
-        {videoArtifact && (
-          <ArtifactRow
-            artifact={videoArtifact}
-            actions={
-              <button
-                type="button"
-                className="btn btn-small btn-quiet"
-                onClick={() => void download(videoArtifact)}
-                disabled={downloadingKey === videoArtifact.key}
-              >
-                <Icon name="file" size={13} />
-                {downloadingKey === videoArtifact.key ? "Downloading…" : "Download"}
-              </button>
-            }
-          />
-        )}
-        {artifacts.map((artifact) => {
-          const kind = artifactViewKind(artifact);
-          return (
+      {(videoArtifact || supporting.length > 0) && (
+        <ul className="export-artifact-list">
+          {videoArtifact && (
+            <ArtifactRow
+              artifact={videoArtifact}
+              actions={artifactActions(videoArtifact, false)}
+            />
+          )}
+          {supporting.map((artifact) => (
             <ArtifactRow
               key={artifact.key}
               artifact={artifact}
-              actions={
-                <>
-                  {(kind === "text" || kind === "image") && (
-                    <button
-                      type="button"
-                      className="btn btn-small btn-quiet"
-                      onClick={() => view(artifact)}
-                    >
-                      {selectedKey === artifact.key ? "Close" : "View"}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-small btn-quiet"
-                    onClick={() => void download(artifact)}
-                    disabled={downloadingKey === artifact.key}
-                  >
-                    <Icon name="file" size={13} />
-                    {downloadingKey === artifact.key ? "Downloading…" : "Download"}
-                  </button>
-                </>
-              }
+              actions={artifactActions(artifact)}
             />
-          );
-        })}
-      </ul>
+          ))}
+        </ul>
+      )}
+
+      {keyframes.length > 0 && (
+        <details className="export-keyframes">
+          <summary className="export-keyframes-summary">
+            <span className="export-keyframes-title">
+              <Icon name="grid" size={14} /> Keyframes
+            </span>
+            <span className="chip">{keyframes.length}</span>
+            <span className="muted export-keyframes-hint">
+              Captured step frames in chronological order
+            </span>
+          </summary>
+          <ul className="export-artifact-list export-keyframe-scroll scroll-collection">
+            {keyframes.map((artifact) => (
+              <ArtifactRow
+                key={artifact.key}
+                artifact={artifact}
+                actions={artifactActions(artifact)}
+              />
+            ))}
+          </ul>
+        </details>
+      )}
 
       {selected && (
         <div className="export-artifact-viewer">

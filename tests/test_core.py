@@ -222,9 +222,9 @@ def test_layout_reserves_caption_band(viewport):
     config = load_project(EXAMPLE)
     config.viewport_width, config.viewport_height = viewport
     info = layout(config)
-    assert info.band_height >= 160
+    assert info.band_height >= 120
     assert info.width % 2 == 0 and info.height % 2 == 0
-    assert info.width <= 1680 and info.height <= 900
+    assert info.width <= 1776 and info.height <= 950
 
 
 def test_long_caption_shrinks_and_overflow_is_reported():

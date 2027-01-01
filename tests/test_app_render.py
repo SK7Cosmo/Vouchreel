@@ -2203,3 +2203,38 @@ def test_open_folder_rejects_symlink_escape(apps):
     assert status == 404
     assert payload["error"]["code"] == "render_run_not_found"
     assert opened == []
+
+
+def test_render_output_root_link_is_rejected_for_run_and_discovery(apps, tmp_path):
+    application, project_dir = apps(lambda p, o: succeeded_evidence(o))
+    outside = tmp_path / "outside-render"
+    outside.mkdir()
+    link = project_dir / "output" / "render"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if not make_directory_link(link, outside):
+        pytest.skip("directory symlinks and junctions are not available")
+
+    status, payload = request(application, "POST", "/api/projects/render/run", {})
+    assert status == 500
+    assert payload["error"]["code"] == "render_output_error"
+    assert not any(outside.iterdir())
+    assert str(project_dir) not in json.dumps(payload)
+    assert "Traceback" not in json.dumps(payload)
+
+    status, payload = request(application, "GET", "/api/projects/render")
+    assert status == 200
+    assert payload["render"]["available"] is False
+
+
+def test_render_discovery_ignores_linked_run_directory(apps, tmp_path):
+    application, project_dir = apps(lambda p, o: succeeded_evidence(o))
+    outside = tmp_path / "outside-run"
+    outside.mkdir()
+    base = project_dir / "output" / "render"
+    base.mkdir(parents=True)
+    link = base / "run-20260101T000000Z-escape"
+    if not make_directory_link(link, outside):
+        pytest.skip("directory symlinks and junctions are not available")
+    status, payload = request(application, "GET", "/api/projects/render")
+    assert status == 200
+    assert payload["render"]["available"] is False

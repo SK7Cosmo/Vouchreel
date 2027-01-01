@@ -6,6 +6,8 @@ from urllib.parse import urlparse
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .app.file_policy import resolve_project_reference
+
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -24,7 +26,7 @@ class Card(StrictModel):
     eyebrow: str = ""
     title: str
     subtitle: str
-    duration: float = Field(default=5, ge=2, le=20)
+    duration: float = Field(default=4, ge=2, le=20)
 
 
 class Assertion(StrictModel):
@@ -171,12 +173,22 @@ def load_project(path: Path) -> Project:
     if isinstance(data.get("url"), str) and not urlparse(data["url"]).scheme:
         data["url"] = (path.parent / data["url"]).resolve().as_uri()
     if isinstance(data.get("branding"), str):
+        sidecar_path = resolve_project_reference(
+            path.parent,
+            data["branding"],
+            label="branding sidecar reference",
+        )
         data["branding"] = yaml.safe_load(
-            (path.parent / data["branding"]).read_text(encoding="utf-8")
+            sidecar_path.read_text(encoding="utf-8")
         )
     project = Project.model_validate(data)
     if project.branding.font_file:
-        project.branding.font_file = str(path.parent / project.branding.font_file)
+        font_path = resolve_project_reference(
+            path.parent,
+            project.branding.font_file,
+            label="branding.font_file",
+        )
+        project.branding.font_file = str(font_path)
     if project.audio.background:
         project.audio.background = str(path.parent / project.audio.background)
     for action in project.workflow:

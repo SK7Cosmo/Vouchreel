@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../api";
+import { DialogRequestGate, resolveDialogOutcome } from "../dialogRequest";
 import type { ProjectDetail, ProjectPreview } from "../types";
 import { Icon } from "../icons";
 
@@ -16,8 +17,11 @@ export function CreateProject({ home, onBack, onCreated }: Props) {
   const [checking, setChecking] = useState(true);
   const [creating, setCreating] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [choosingFolder, setChoosingFolder] = useState(false);
   const [touched, setTouched] = useState(false);
   const requestId = useRef(0);
+  const folderGate = useRef(new DialogRequestGate()).current;
 
   useEffect(() => {
     const current = ++requestId.current;
@@ -44,11 +48,21 @@ export function CreateProject({ home, onBack, onCreated }: Props) {
   }, [name, parent]);
 
   const chooseFolder = async () => {
+    if (!folderGate.begin()) return;
+    setChoosingFolder(true);
+    setFolderError(null);
     try {
-      const result = await api.chooseFolder();
-      if (result.path) setParent(result.path);
+      const picked = resolveDialogOutcome(await api.chooseFolder());
+      if (picked.kind === "selected") {
+        setParent(picked.path);
+      } else if (picked.kind === "failed") {
+        setFolderError(picked.message);
+      }
     } catch (error) {
-      setSubmitError(errorMessage(error));
+      setFolderError(errorMessage(error));
+    } finally {
+      folderGate.end();
+      setChoosingFolder(false);
     }
   };
 
@@ -131,11 +145,21 @@ export function CreateProject({ home, onBack, onCreated }: Props) {
                   placeholder="No folder selected"
                   spellCheck={false}
                 />
-                <button type="button" className="btn btn-ghost" onClick={() => void chooseFolder()}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => void chooseFolder()}
+                  disabled={choosingFolder || creating}
+                >
                   <Icon name="folder" size={16} />
-                  Choose
+                  {choosingFolder ? "Choosing..." : "Choose"}
                 </button>
               </div>
+              {folderError && (
+                <span className="workflow-field-error" role="alert">
+                  {folderError}
+                </span>
+              )}
             </div>
 
             <div className={`destination-preview ${preview?.ok ? "is-valid" : problems.length ? "is-invalid" : ""}`}>
@@ -191,7 +215,7 @@ export function CreateProject({ home, onBack, onCreated }: Props) {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={!preview?.ok || checking || creating}
+                disabled={!preview?.ok || checking || creating || choosingFolder}
               >
                 {creating ? "Creating…" : "Create and open project"}
                 {!creating && <Icon name="arrow-right" size={16} />}

@@ -217,11 +217,37 @@ def test_dialog_endpoints_use_injected_callbacks(app):
         font=lambda: "C:/chosen/font.ttf",
     )
     status, _, payload = request(app, "POST", "/api/dialogs/folder", body={})
-    assert status == 200 and payload == {"path": "C:/chosen"}
+    assert status == 200 and payload == {"outcome": "selected", "path": "C:/chosen"}
     status, _, payload = request(app, "POST", "/api/dialogs/project", body={})
-    assert status == 200 and payload == {"path": "C:/chosen/workflow.yaml"}
+    assert status == 200 and payload == {
+        "outcome": "selected",
+        "path": "C:/chosen/workflow.yaml",
+    }
     status, _, payload = request(app, "POST", "/api/dialogs/font", body={})
-    assert status == 200 and payload == {"path": "C:/chosen/font.ttf"}
+    assert status == 200 and payload == {
+        "outcome": "selected",
+        "path": "C:/chosen/font.ttf",
+    }
+
+
+def test_dialog_endpoints_report_cancelled_and_failed_outcomes(app):
+    def broken():
+        raise RuntimeError("secret C:/Users/private/workflow.yaml exploded")
+
+    app.configure_dialogs(folder=lambda: None, project=broken, font=lambda: "")
+    status, _, payload = request(app, "POST", "/api/dialogs/folder", body={})
+    assert status == 200 and payload == {"outcome": "cancelled"}
+    status, _, payload = request(app, "POST", "/api/dialogs/font", body={})
+    assert status == 200 and payload == {"outcome": "cancelled"}
+    status, _, payload = request(app, "POST", "/api/dialogs/project", body={})
+    assert status == 200
+    assert payload["outcome"] == "failed"
+    assert payload["code"] == "dialog_failed"
+    assert payload["message"]
+    dump = json.dumps(payload)
+    assert "secret" not in dump
+    assert "C:/Users/private" not in dump
+    assert "Traceback" not in dump
 
 
 def test_font_upload_endpoint_requires_open_project(app):

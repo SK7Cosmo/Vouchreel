@@ -37,6 +37,11 @@ from typing import Any, Callable
 
 from ..verification import REPORT_STATUSES, _project_hash
 from .errors import AppError, ConflictError
+from .file_policy import (
+    PathPolicyError,
+    is_filesystem_link,
+    resolve_contained_directory,
+)
 from .jobs import TERMINAL_STATES, JobManager
 from .projects import ProjectService
 
@@ -117,22 +122,42 @@ class VerificationService:
 
     @staticmethod
     def _find_latest(project_dir: Path) -> tuple[Path, str] | None:
-        base = project_dir / RUNS_DIRECTORY
+        try:
+            base = resolve_contained_directory(
+                project_dir,
+                RUNS_DIRECTORY,
+                label="verification output folder",
+                create=False,
+            )
+        except PathPolicyError:
+            return None
+        if base is None:
+            return None
         candidates: list[Path] = []
         direct = base / REPORT_FILENAME
-        if direct.is_file():
+        if not is_filesystem_link(direct) and direct.is_file():
             candidates.append(direct)
-        if base.is_dir():
-            for child in base.iterdir():
-                report = child / REPORT_FILENAME
-                if child.is_dir() and report.is_file():
-                    candidates.append(report)
+        try:
+            children = list(base.iterdir())
+        except OSError:
+            return None
+        for child in children:
+            if is_filesystem_link(child) or not child.is_dir():
+                continue
+            report = child / REPORT_FILENAME
+            if not is_filesystem_link(report) and report.is_file():
+                candidates.append(report)
         if not candidates:
             return None
-        latest = max(candidates, key=lambda p: p.stat().st_mtime)
-        parent = latest.parent
+        try:
+            latest = max(candidates, key=lambda p: p.stat().st_mtime)
+            resolved = latest.resolve()
+            resolved.relative_to(project_dir.resolve())
+        except (OSError, ValueError):
+            return None
+        parent = resolved.parent
         run_id = "output/verification" if parent == base else parent.name
-        return latest.resolve(), run_id
+        return resolved, run_id
 
     @staticmethod
     def _read_report(path: Path) -> dict[str, Any]:
@@ -198,15 +223,25 @@ class VerificationService:
     @staticmethod
     def _allocate_run_dir(project_dir: Path) -> Path:
         """Create a fresh, empty run directory (``verify_project`` requires one)."""
-        base = project_dir / RUNS_DIRECTORY
         try:
-            base.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
+            base = resolve_contained_directory(
+                project_dir,
+                RUNS_DIRECTORY,
+                label="verification output folder",
+                create=True,
+            )
+        except PathPolicyError as error:
+            raise AppError(
+                error.message,
+                code="verification_output_error",
+                status=500,
+            ) from error
+        if base is None:  # pragma: no cover - create=True guarantees a path
             raise AppError(
                 "the verification output folder could not be created",
                 code="verification_output_error",
                 status=500,
-            ) from error
+            )
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         for _ in range(100):
             candidate = base / f"run-{stamp}-{uuid.uuid4().hex[:6]}"

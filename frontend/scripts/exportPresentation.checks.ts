@@ -5,6 +5,7 @@ import {
   captureStepText,
   evaluatePreflight,
   formatBytes,
+  isKeyframeArtifact,
   openFolderErrorMessage,
   preflightCheckTone,
   renderActionState,
@@ -12,6 +13,7 @@ import {
   renderStartErrorMessage,
   runIsStale,
   shouldPollRender,
+  sortKeyframes,
   stageStateList,
 } from "../src/screens/exportPresentation";
 import type {
@@ -344,6 +346,56 @@ assert(preflightCheckTone("PASS") === "verif-pass", "PASS tone");
 assert(preflightCheckTone("FAIL") === "verif-fail", "FAIL tone");
 assert(preflightCheckTone("WARNING") === "verif-unverified", "WARNING tone");
 assert(preflightCheckTone("INFO") === "verif-observed", "INFO tone");
+
+// Keyframe detection and chronological ordering for the bounded collection.
+const keyframeTwo = artifact({
+  key: "keyframe-02",
+  label: "Keyframe 02",
+  filename: "step-02.png",
+  mediaType: "image/png",
+  kind: "image",
+  path: "output/render/run-1/keyframes/step-02.png",
+});
+const keyframeOne = artifact({
+  key: "keyframe-01",
+  label: "Keyframe 01",
+  filename: "step-01.png",
+  mediaType: "image/png",
+  kind: "image",
+  path: "output/render/run-1/keyframes/step-01.png",
+});
+const keyframeTen = artifact({
+  key: "keyframe-10",
+  label: "Keyframe 10",
+  filename: "step-10.png",
+  mediaType: "image/png",
+  kind: "image",
+  path: "output/render/run-1/keyframes/step-10.png",
+});
+assert(isKeyframeArtifact(keyframeOne), "keyframe artifact detected");
+assert(
+  !isKeyframeArtifact(
+    artifact({
+      key: "failure",
+      label: "Failure screenshot",
+      filename: "failure.png",
+      mediaType: "image/png",
+      kind: "image",
+      path: "output/render/run-1/failure.png",
+    }),
+  ),
+  "failure evidence is not grouped as a keyframe",
+);
+assert(
+  sortKeyframes([keyframeTen, keyframeTwo, keyframeOne])
+    .map((item) => item.key)
+    .join(",") === "keyframe-01,keyframe-02,keyframe-10",
+  "keyframes preserve chronological numeric order",
+);
+assert(
+  sortKeyframes([keyframeOne]).length === 1,
+  "small keyframe collections remain usable",
+);
 
 assert(formatBytes(512) === "512 B", "bytes formatting");
 assert(formatBytes(2048) === "2.0 KB", "kilobyte formatting");

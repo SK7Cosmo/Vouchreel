@@ -42,6 +42,11 @@ import uuid
 from ..config import load_project
 from ..verification import _project_hash
 from .errors import AppError, ConflictError, NotFoundError, ValidationError
+from .file_policy import (
+    PathPolicyError,
+    is_filesystem_link,
+    resolve_contained_directory,
+)
 from .jobs import TERMINAL_STATES, JobManager
 from .persistence import atomic_write_text
 from .projects import ProjectService
@@ -805,22 +810,24 @@ def _resolve_run_dir(project_dir: Path, run_id: Any) -> Path:
     ):
         raise _run_not_found()
     try:
-        root = project_dir.resolve()
-        base = project_dir / RUNS_DIRECTORY
-        if base.is_symlink() or not base.is_dir():
+        base = resolve_contained_directory(
+            project_dir,
+            RUNS_DIRECTORY,
+            label="render output folder",
+            create=False,
+        )
+        if base is None:
             raise _run_not_found()
-        base_resolved = base.resolve()
-        base_resolved.relative_to(root)
         candidate = base / run_id
-        if candidate.is_symlink() or not candidate.is_dir():
+        if is_filesystem_link(candidate) or not candidate.is_dir():
             raise _run_not_found()
         resolved = candidate.resolve()
-        if resolved.parent != base_resolved:
+        if resolved.parent != base:
             raise _run_not_found()
         return resolved
     except AppError:
         raise
-    except (OSError, ValueError) as error:
+    except (PathPolicyError, OSError, ValueError) as error:
         raise _run_not_found() from error
 
 
@@ -834,7 +841,7 @@ def _resolve_contained_file(run_dir: Path, relative: str) -> tuple[Path, int]:
         current = run_dir
         for part in parts:
             current = current / part
-            if current.is_symlink():
+            if is_filesystem_link(current):
                 raise _artifact_not_found()
         resolved = current.resolve()
         resolved.relative_to(base)
@@ -1225,17 +1232,21 @@ class RenderService:
 
     @staticmethod
     def _find_latest(project_dir: Path) -> tuple[Path, str] | None:
-        base = project_dir / RUNS_DIRECTORY
-        if base.is_symlink() or not base.is_dir():
-            return None
         try:
-            base_resolved = base.resolve()
-            base_resolved.relative_to(project_dir.resolve())
-        except (OSError, ValueError):
+            base = resolve_contained_directory(
+                project_dir,
+                RUNS_DIRECTORY,
+                label="render output folder",
+                create=False,
+            )
+        except PathPolicyError:
             return None
+        if base is None:
+            return None
+        base_resolved = base
         candidates: list[tuple[int, str, Path]] = []
         for child in base.iterdir():
-            if child.is_symlink() or not child.is_dir():
+            if is_filesystem_link(child) or not child.is_dir():
                 continue
             try:
                 resolved = child.resolve()
@@ -1352,15 +1363,25 @@ class RenderService:
     @staticmethod
     def _allocate_run_dir(project_dir: Path) -> Path:
         """Create a fresh, empty run directory (``render_project`` requires one)."""
-        base = project_dir / RUNS_DIRECTORY
         try:
-            base.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
+            base = resolve_contained_directory(
+                project_dir,
+                RUNS_DIRECTORY,
+                label="render output folder",
+                create=True,
+            )
+        except PathPolicyError as error:
+            raise AppError(
+                error.message,
+                code="render_output_error",
+                status=500,
+            ) from error
+        if base is None:  # pragma: no cover - create=True guarantees a path
             raise AppError(
                 "the render output folder could not be created",
                 code="render_output_error",
                 status=500,
-            ) from error
+            )
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         for _ in range(100):
             candidate = base / f"run-{stamp}-{uuid.uuid4().hex[:6]}"

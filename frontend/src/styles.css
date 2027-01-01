@@ -1131,7 +1131,7 @@ a:focus-visible {
 }
 
 .workspace-content {
-  padding: 38px 38px 90px;
+  padding: 48px 38px 90px;
   max-width: 1400px;
   width: 100%;
 }
@@ -1142,7 +1142,7 @@ a:focus-visible {
   font-size: clamp(36px, 3.8vw, 54px);
   letter-spacing: -0.02em;
   line-height: 1.05;
-  margin: 16px 0 12px;
+  margin: 16px 0 14px;
   overflow-wrap: anywhere;
 }
 
@@ -2223,7 +2223,11 @@ a:focus-visible {
 /* ---------------------------------------------------------- Workspace */
 
 .workspace-content {
-  padding: 34px 38px 90px;
+  padding: 48px 38px 90px;
+}
+
+.workspace-content .workflow-head {
+  padding-top: 4px;
 }
 
 .overview-title {
@@ -2321,7 +2325,7 @@ a:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
   .workspace-content {
-    padding: 28px 20px 70px;
+    padding: 36px 20px 70px;
   }
   .workspace-top {
     padding: 12px 20px;
@@ -3646,7 +3650,7 @@ a:focus-visible {
 
 .verif-lede {
   color: var(--muted);
-  margin-top: 8px;
+  margin-top: 12px;
   max-width: 68ch;
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -4282,6 +4286,9 @@ a:focus-visible {
 }
 
 .export-head {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   margin-bottom: 0;
 }
 
@@ -4515,6 +4522,62 @@ a:focus-visible {
   flex-shrink: 0;
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+
+.export-keyframes {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.export-keyframes-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  list-style: none;
+  padding: 6px 2px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.export-keyframes-summary::-webkit-details-marker {
+  display: none;
+}
+
+.export-keyframes-summary:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.export-keyframes-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+}
+
+.export-keyframes-title::before {
+  content: "▸";
+  display: inline-block;
+  color: var(--dim);
+  transition: transform 0.15s ease;
+}
+
+.export-keyframes[open] .export-keyframes-title::before {
+  transform: rotate(90deg);
+}
+
+.export-keyframes-hint {
+  font-size: 12px;
+}
+
+.export-keyframe-scroll {
+  margin-top: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .export-artifact-viewer {

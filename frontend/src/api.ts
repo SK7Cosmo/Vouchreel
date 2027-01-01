@@ -1,5 +1,6 @@
 import type {
   AppInfo,
+  DialogOutcome,
   JobSummary,
   ProjectDetail,
   ProjectPreview,
@@ -201,11 +202,11 @@ export const api = {
     }),
   close: () => call<{ project: null }>("/api/projects/close", { method: "POST" }),
   chooseFolder: () =>
-    call<{ path: string | null }>("/api/dialogs/folder", { method: "POST" }),
+    call<DialogOutcome>("/api/dialogs/folder", { method: "POST" }),
   chooseProject: () =>
-    call<{ path: string | null }>("/api/dialogs/project", { method: "POST" }),
+    call<DialogOutcome>("/api/dialogs/project", { method: "POST" }),
   chooseFont: () =>
-    call<{ path: string | null }>("/api/dialogs/font", { method: "POST" }),
+    call<DialogOutcome>("/api/dialogs/font", { method: "POST" }),
   jobs: () => call<{ jobs: JobSummary[] }>("/api/jobs"),
   job: (id: string) => call<{ job: JobSummary }>(`/api/jobs/${encodeURIComponent(id)}`),
   // Latest GUI-run (or output/verification/) verification report, verbatim.

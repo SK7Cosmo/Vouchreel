@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from .dialogs import WinFormsUiDispatcher
 from .runtime import Application
 
 
@@ -37,14 +38,14 @@ def run_desktop(*, debug: bool = False) -> int:
             text_select=True,
         )
 
+        # pywebview/WinForms file dialogs must run on the window's UI thread;
+        # marshal requests from the local API's HTTP worker threads via
+        # Control.Invoke. Failures propagate to FileDialogService, which maps
+        # them to an explicit failed outcome instead of a cancellation.
+        dispatcher = WinFormsUiDispatcher(lambda: getattr(window, "native", None))
+
         def choose(dialog_type, file_types=()):
-            try:
-                result = window.create_file_dialog(dialog_type, file_types=file_types)
-            except Exception:
-                return None
-            if not result:
-                return None
-            return result[0]
+            return window.create_file_dialog(dialog_type, file_types=file_types)
 
         application.configure_dialogs(
             folder=lambda: choose(webview.FOLDER_DIALOG),
@@ -63,6 +64,7 @@ def run_desktop(*, debug: bool = False) -> int:
                     "OpenType font (*.otf)",
                 ),
             ),
+            dispatcher=dispatcher,
         )
 
         def on_closed():

@@ -37,9 +37,9 @@ o => {
     const shadow = layer.attachShadow({mode:'closed'});
     shadow.innerHTML = `<style>
       .pointer {position:absolute;left:0;top:0;width:32px;height:38px;filter:drop-shadow(0 2px 3px #0008);visibility:hidden}
-      .focus {position:absolute;border:3px solid ${o.color};border-radius:9px;box-shadow:0 0 0 4px ${o.color}33;opacity:0;transition:opacity .3s}
-      .wave {position:absolute;width:28px;height:28px;border:3px solid ${o.color};border-radius:50%;animation:wave .7s ease-out forwards}
-      @keyframes wave {from{transform:translate(-50%,-50%) scale(.5);opacity:1}to{transform:translate(-50%,-50%) scale(2.3);opacity:0}}
+      .focus {position:absolute;border:3px solid ${o.color};border-radius:9px;box-shadow:0 0 0 4px ${o.color}33;opacity:0;transition:opacity .2s ease}
+      .wave {position:absolute;width:24px;height:24px;border:2px solid ${o.color};border-radius:50%;animation:wave .55s ease-out forwards}
+      @keyframes wave {from{transform:translate(-50%,-50%) scale(.55);opacity:.9}to{transform:translate(-50%,-50%) scale(1.9);opacity:0}}
     </style><div class="focus"></div><div class="pointer"><svg viewBox="0 0 32 38"><path d="M3 2 L29 24 L17 25 L12 36 L3 2Z" stroke="#142334" stroke-width="2.4" stroke-linejoin="round" fill="white"/></svg></div>`;
     document.documentElement.append(layer);
     const pointer = shadow.querySelector('.pointer');
@@ -59,7 +59,7 @@ o => {
         x=nx; y=ny;
         if (!o.cursor) return;
         pointer.style.visibility='visible';
-        pointer.style.transition=`transform ${o.duration}ms cubic-bezier(.22,.75,.25,1)`;
+        pointer.style.transition=`transform ${o.duration}ms cubic-bezier(.2,.8,.2,1)`;
         pointer.style.transform=`translate(${nx}px,${ny}px)`;
       },
       highlight(b) {
@@ -67,14 +67,14 @@ o => {
         if (!o.highlight) return;
         clearTimeout(timer);
         Object.assign(focus.style,{left:b.x-4+'px',top:b.y-4+'px',width:b.width+8+'px',height:b.height+8+'px',opacity:1});
-        timer=setTimeout(()=>focus.style.opacity=0,1400);
+        timer=setTimeout(()=>focus.style.opacity=0,1600);
       },
       click() {
         syncLayer();
         if (!o.ripple) return;
         const wave=document.createElement('div');
         wave.className='wave';wave.style.left=x+'px';wave.style.top=y+'px';
-        shadow.append(wave);setTimeout(()=>wave.remove(),760);
+        shadow.append(wave);setTimeout(()=>wave.remove(),600);
       }
     };
   };

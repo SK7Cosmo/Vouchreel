@@ -226,6 +226,29 @@ export function artifactViewKind(artifact: RenderArtifact): ArtifactViewKind {
   return "binary";
 }
 
+export function isKeyframeArtifact(artifact: RenderArtifact): boolean {
+  return (
+    artifact.key.startsWith("keyframe-") ||
+    artifact.path.startsWith("keyframes/") ||
+    /^step-\d+\.png$/i.test(artifact.filename)
+  );
+}
+
+export function sortKeyframes(
+  artifacts: RenderArtifact[],
+): RenderArtifact[] {
+  const order = (artifact: RenderArtifact): number => {
+    const match =
+      /keyframe-(\d+)/.exec(artifact.key) ??
+      /step-(\d+)/.exec(artifact.filename);
+    return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+  };
+  return [...artifacts].sort((left, right) => {
+    const difference = order(left) - order(right);
+    return difference !== 0 ? difference : left.key.localeCompare(right.key);
+  });
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
   if (bytes < 1024) return `${bytes} B`;

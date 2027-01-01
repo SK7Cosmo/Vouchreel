@@ -309,11 +309,11 @@ class _Handler(BaseHTTPRequestHandler):
             return {"project": None}
 
         if method == "POST" and path == "/api/dialogs/folder":
-            return {"path": app.choose_folder()}
+            return app.choose_folder().to_dict()
         if method == "POST" and path == "/api/dialogs/project":
-            return {"path": app.choose_project_file()}
+            return app.choose_project_file().to_dict()
         if method == "POST" and path == "/api/dialogs/font":
-            return {"path": app.choose_font_file()}
+            return app.choose_font_file().to_dict()
 
         raise NotFoundError(f"unknown endpoint: {path}", code="endpoint_not_found")
 
