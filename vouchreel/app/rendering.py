@@ -27,10 +27,14 @@ has no cooperative cancel hook, so jobs are created with ``cancellable=False``.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import math
+import os
 from pathlib import Path
+import re
+import sys
 import threading
 from typing import Any, Callable
 import uuid
@@ -48,6 +52,62 @@ OUTPUT_FILENAME = "walkthrough.mp4"
 RUNS_DIRECTORY = "output/render"
 MANIFEST_SCHEMA = 1
 _JOB_KIND = "render"
+_RUN_ID_PATTERN = re.compile(r"^run-[0-9A-Za-z_-]+$")
+_KEYFRAME_KEY_PATTERN = re.compile(r"^keyframe-(\d{2})$")
+_KEYFRAME_FILENAME_PATTERN = re.compile(r"^step-(\d{2})\.png$")
+_PREFLIGHT_STATUSES = frozenset({"PASS", "WARNING", "FAIL", "INFO"})
+_NARRATION_STATES = frozenset(
+    {"approved", "not_approved", "stale", "invalid", "not_applicable"}
+)
+
+# Typed render artifacts. Only these known run files can be listed or served.
+_ARTIFACT_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
+    ("video", OUTPUT_FILENAME, "video/mp4", "video", "Walkthrough video"),
+    (
+        "subtitles",
+        "walkthrough.srt",
+        "application/x-subrip; charset=utf-8",
+        "subtitles",
+        "Subtitles",
+    ),
+    (
+        "events",
+        "events.jsonl",
+        "application/jsonl; charset=utf-8",
+        "events",
+        "Capture events",
+    ),
+    (
+        "report",
+        REPORT_FILENAME,
+        "application/json; charset=utf-8",
+        "report",
+        "Render report",
+    ),
+    (
+        "visual-report",
+        "visual-report.json",
+        "application/json; charset=utf-8",
+        "report",
+        "Visual report",
+    ),
+    (
+        "manifest",
+        MANIFEST_FILENAME,
+        "application/json; charset=utf-8",
+        "report",
+        "Run manifest",
+    ),
+    ("failure", "failure.png", "image/png", "image", "Failure screenshot"),
+    ("ffmpeg-log", "ffmpeg.log", "text/plain; charset=utf-8", "log", "FFmpeg log"),
+    (
+        "validation-log",
+        "validation.log",
+        "text/plain; charset=utf-8",
+        "log",
+        "Validation log",
+    ),
+)
 _FAILURE_MESSAGE = (
     "Render could not be completed and no validated output was produced. "
     "Check the browser and FFmpeg setup and try again."
@@ -130,6 +190,189 @@ def _default_runner(project_path: Path, output_dir: Path) -> dict:
         json.dumps(evidence, indent=2),
     )
     return evidence
+
+
+def _sanitize_preflight_text(value: Any, project_dir: Path) -> str:
+    """Remove absolute project paths from read-only preflight detail text."""
+    text = str(value)
+    replacements = {str(project_dir), str(project_dir.resolve())}
+    for candidate in sorted(replacements, key=len, reverse=True):
+        if not candidate:
+            continue
+        for variant in {
+            candidate,
+            candidate.replace("\\", "/"),
+            candidate.replace("/", "\\"),
+        }:
+            text = text.replace(variant, ".")
+    return " ".join(text.split())[:1000]
+
+
+def _default_preflight_runner(project, project_path: Path) -> dict[str, Any]:
+    """Read-only render preflight built from existing doctor/narration APIs."""
+    from ..doctor import run_checks
+    from ..narration import NarrationError
+    from ..narration_alignment import is_managed_project, preflight_managed_narration
+    from ..narration_script import (
+        NarrationScriptError,
+        check_approval,
+        load_script,
+        script_path,
+    )
+
+    checks = [
+        {
+            "name": diagnostic.name,
+            "status": diagnostic.status,
+            "message": diagnostic.message,
+            "remediation": diagnostic.remediation,
+        }
+        for diagnostic in run_checks(project)
+    ]
+    source = is_managed_project(project)
+    if source is None:
+        narration = {
+            "managed": False,
+            "state": "not_applicable",
+            "ready": True,
+            "reasons": [],
+            "message": None,
+        }
+        return {"checks": checks, "narration": narration}
+
+    project_dir = Path(project_path).resolve().parent
+    state = "invalid"
+    reasons: list[str] = []
+    try:
+        script = load_script(script_path(source))
+        approval = check_approval(source, project, script)
+        state = approval["state"]
+        reasons = [str(reason) for reason in approval.get("reasons", [])]
+    except NarrationScriptError as error:
+        reasons = [str(error)]
+    reasons = [_sanitize_preflight_text(reason, project_dir) for reason in reasons]
+
+    ready = True
+    message = None
+    try:
+        preflight_managed_narration(source, project)
+    except NarrationError as error:
+        ready = False
+        message = _sanitize_preflight_text(error, project_dir)
+        if not message:
+            message = (
+                "Managed narration is not ready for rendering. Review the "
+                "narration script and approval state, then recheck."
+            )
+    narration = {
+        "managed": True,
+        "state": state,
+        "ready": ready,
+        "reasons": reasons,
+        "message": message,
+    }
+    return {"checks": checks, "narration": narration}
+
+
+def _preflight_failed() -> AppError:
+    return AppError(
+        "render preflight could not be completed",
+        code="render_preflight_failed",
+        status=500,
+    )
+
+
+def _normalize_preflight_result(result: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if not isinstance(result, dict):
+        raise _preflight_failed()
+    raw_checks = result.get("checks")
+    raw_narration = result.get("narration")
+    if not isinstance(raw_checks, list) or not isinstance(raw_narration, dict):
+        raise _preflight_failed()
+    checks: list[dict[str, Any]] = []
+    for item in raw_checks:
+        if isinstance(item, dict):
+            name = item.get("name")
+            status = item.get("status")
+            message = item.get("message")
+            remediation = item.get("remediation")
+        elif all(
+            hasattr(item, attribute)
+            for attribute in ("name", "status", "message", "remediation")
+        ):
+            name = item.name
+            status = item.status
+            message = item.message
+            remediation = item.remediation
+        else:
+            raise _preflight_failed()
+        if not isinstance(name, str) or not name:
+            raise _preflight_failed()
+        if status not in _PREFLIGHT_STATUSES:
+            raise _preflight_failed()
+        if not isinstance(message, str):
+            raise _preflight_failed()
+        if remediation is not None and not isinstance(remediation, str):
+            raise _preflight_failed()
+        checks.append(
+            {
+                "name": name,
+                "status": status,
+                "message": message,
+                "remediation": remediation,
+            }
+        )
+    managed = raw_narration.get("managed")
+    state = raw_narration.get("state")
+    ready = raw_narration.get("ready")
+    reasons = raw_narration.get("reasons")
+    message = raw_narration.get("message")
+    if not isinstance(managed, bool) or not isinstance(ready, bool):
+        raise _preflight_failed()
+    if state not in _NARRATION_STATES:
+        raise _preflight_failed()
+    if managed and state == "not_applicable":
+        raise _preflight_failed()
+    if not managed and state != "not_applicable":
+        raise _preflight_failed()
+    if not isinstance(reasons, list) or not all(
+        isinstance(reason, str) for reason in reasons
+    ):
+        raise _preflight_failed()
+    if message is not None and not isinstance(message, str):
+        raise _preflight_failed()
+    return checks, {
+        "managed": managed,
+        "state": state,
+        "ready": ready,
+        "reasons": list(reasons),
+        "message": message,
+    }
+
+
+def _default_folder_opener(folder: Path) -> None:
+    """Open a validated render run directory in the OS file manager."""
+    if sys.platform != "win32":
+        raise AppError(
+            "opening folders is not supported on this platform",
+            code="open_folder_unsupported",
+            status=500,
+        )
+    startfile = getattr(os, "startfile", None)
+    if startfile is None:
+        raise AppError(
+            "opening folders is not supported on this platform",
+            code="open_folder_unsupported",
+            status=500,
+        )
+    try:
+        startfile(str(folder))
+    except OSError as error:
+        raise AppError(
+            "the render folder could not be opened",
+            code="open_folder_failed",
+            status=500,
+        ) from error
 
 
 def _failure_details(error: Exception) -> tuple[str, str]:
@@ -471,7 +714,9 @@ def _read_manifest(run_dir: Path, run_id: str) -> dict[str, Any] | None:
     return _validate_manifest(payload, run_id)
 
 
-def _incomplete_run(run_id: str) -> dict[str, Any]:
+def _incomplete_run(
+    run_id: str, artifacts: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     return {
         "runId": run_id,
         "runPath": _run_path(run_id),
@@ -484,7 +729,181 @@ def _incomplete_run(run_id: str) -> dict[str, Any]:
         "outputPath": None,
         "output": None,
         "error": None,
+        "artifacts": list(artifacts or []),
     }
+
+
+@dataclass(frozen=True)
+class ArtifactFile:
+    """Resolved render artifact. ``path`` is internal and never serialized."""
+
+    key: str
+    label: str
+    filename: str
+    media_type: str
+    kind: str
+    relative_path: str
+    bytes: int
+    path: Path
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "label": self.label,
+            "filename": self.filename,
+            "mediaType": self.media_type,
+            "kind": self.kind,
+            "path": self.relative_path,
+            "bytes": self.bytes,
+        }
+
+
+def _run_not_found() -> AppError:
+    return NotFoundError(
+        "the requested render run was not found", code="render_run_not_found"
+    )
+
+
+def _artifact_not_found() -> AppError:
+    return NotFoundError(
+        "the requested render artifact was not found",
+        code="render_artifact_not_found",
+    )
+
+
+def _resolve_run_dir(project_dir: Path, run_id: Any) -> Path:
+    """Resolve a run directory strictly under ``<project>/output/render``."""
+    if (
+        not isinstance(run_id, str)
+        or len(run_id) > 128
+        or not _RUN_ID_PATTERN.fullmatch(run_id)
+    ):
+        raise _run_not_found()
+    try:
+        root = project_dir.resolve()
+        base = project_dir / RUNS_DIRECTORY
+        if base.is_symlink() or not base.is_dir():
+            raise _run_not_found()
+        base_resolved = base.resolve()
+        base_resolved.relative_to(root)
+        candidate = base / run_id
+        if candidate.is_symlink() or not candidate.is_dir():
+            raise _run_not_found()
+        resolved = candidate.resolve()
+        if resolved.parent != base_resolved:
+            raise _run_not_found()
+        return resolved
+    except AppError:
+        raise
+    except (OSError, ValueError) as error:
+        raise _run_not_found() from error
+
+
+def _resolve_contained_file(run_dir: Path, relative: str) -> tuple[Path, int]:
+    """Resolve a known relative file inside a run dir without symlink escapes."""
+    parts = relative.split("/")
+    if not parts or any(part in {"", ".", ".."} for part in parts):
+        raise _artifact_not_found()
+    try:
+        base = run_dir.resolve()
+        current = run_dir
+        for part in parts:
+            current = current / part
+            if current.is_symlink():
+                raise _artifact_not_found()
+        resolved = current.resolve()
+        resolved.relative_to(base)
+        if not resolved.is_file():
+            raise _artifact_not_found()
+        return resolved, resolved.stat().st_size
+    except AppError:
+        raise
+    except (OSError, ValueError) as error:
+        raise _artifact_not_found() from error
+
+
+def _artifact_spec_for_key(key: Any) -> tuple[str, str, str, str, str]:
+    if not isinstance(key, str):
+        raise _artifact_not_found()
+    for spec in _ARTIFACT_SPECS:
+        if spec[0] == key:
+            return spec
+    match = _KEYFRAME_KEY_PATTERN.fullmatch(key)
+    if match:
+        number = match.group(1)
+        return (
+            f"keyframe-{number}",
+            f"keyframes/step-{number}.png",
+            "image/png",
+            "image",
+            f"Keyframe {number}",
+        )
+    raise _artifact_not_found()
+
+
+def _run_status(run_dir: Path, run_id: str) -> str:
+    try:
+        manifest = _read_manifest(run_dir, run_id)
+    except AppError:
+        return "invalid"
+    if manifest is None:
+        return "incomplete"
+    return manifest["status"]
+
+
+def _artifact_files(
+    run_dir: Path, run_id: str, status: str
+) -> list[ArtifactFile]:
+    files: list[ArtifactFile] = []
+    for key, relative, media_type, kind, label in _ARTIFACT_SPECS:
+        # A partial/unvalidated video is never exposed as a render artifact.
+        if key == "video" and status != "succeeded":
+            continue
+        try:
+            path, size = _resolve_contained_file(run_dir, relative)
+        except AppError:
+            continue
+        files.append(
+            ArtifactFile(
+                key=key,
+                label=label,
+                filename=Path(relative).name,
+                media_type=media_type,
+                kind=kind,
+                relative_path=f"{_run_path(run_id)}/{relative}",
+                bytes=size,
+                path=path,
+            )
+        )
+    keyframes_dir = run_dir / "keyframes"
+    if keyframes_dir.is_dir() and not keyframes_dir.is_symlink():
+        try:
+            children = sorted(keyframes_dir.iterdir(), key=lambda entry: entry.name)
+        except OSError:
+            children = []
+        for child in children:
+            match = _KEYFRAME_FILENAME_PATTERN.fullmatch(child.name)
+            if not match:
+                continue
+            number = match.group(1)
+            relative = f"keyframes/{child.name}"
+            try:
+                path, size = _resolve_contained_file(run_dir, relative)
+            except AppError:
+                continue
+            files.append(
+                ArtifactFile(
+                    key=f"keyframe-{number}",
+                    label=f"Keyframe {number}",
+                    filename=child.name,
+                    media_type="image/png",
+                    kind="image",
+                    relative_path=f"{_run_path(run_id)}/{relative}",
+                    bytes=size,
+                    path=path,
+                )
+            )
+    return files
 
 
 class RenderService:
@@ -496,11 +915,16 @@ class RenderService:
         jobs: JobManager,
         *,
         runner: Callable[[Path, Path], dict] | None = None,
+        preflight_runner: Callable[[Any, Path], dict] | None = None,
+        folder_opener: Callable[[Path], None] | None = None,
     ) -> None:
         self._projects = projects
         self._jobs = jobs
         self._runner = runner or _default_runner
+        self._preflight_runner = preflight_runner or _default_preflight_runner
+        self._folder_opener = folder_opener or _default_folder_opener
         self._lock = threading.Lock()
+        self._preflight_lock = threading.Lock()
         self._active_projects: dict[str, Path] = {}
 
     # ------------------------------------------------------------------
@@ -531,10 +955,20 @@ class RenderService:
             run_dir, run_id = found
             manifest = _read_manifest(run_dir, run_id)
             if manifest is None:
-                run = _incomplete_run(run_id)
+                run = _incomplete_run(
+                    run_id,
+                    [
+                        item.public()
+                        for item in _artifact_files(run_dir, run_id, "incomplete")
+                    ],
+                )
                 matches = None
             else:
                 run = manifest
+                run["artifacts"] = [
+                    item.public()
+                    for item in _artifact_files(run_dir, run_id, manifest["status"])
+                ]
                 matches = manifest["projectSha256"] == _saved_project_hash(
                     session.path
                 )
@@ -547,26 +981,115 @@ class RenderService:
                 "activeJob": active_job,
             }
 
+    # ------------------------------------------------------------------
+    # Read-only preflight
+    # ------------------------------------------------------------------
+
+    def preflight(self) -> dict[str, Any]:
+        """Run read-only environment/narration preflight for the open project."""
+        with self._preflight_lock:
+            session = self._projects.current()
+            if session is None:
+                raise ConflictError("no project is open", code="no_project")
+            try:
+                result = self._preflight_runner(session.project, session.path)
+            except Exception as error:  # defensive boundary: never leak details
+                print(
+                    "[vouchreel] render preflight failed: "
+                    f"{type(error).__name__}",
+                    flush=True,
+                )
+                raise _preflight_failed() from None
+            checks, narration = _normalize_preflight_result(result)
+            blocking = sum(1 for check in checks if check["status"] == "FAIL")
+            warnings = sum(1 for check in checks if check["status"] == "WARNING")
+            return {
+                "checkedAt": _now(),
+                "projectSha256": _project_hash(session.project),
+                "ready": blocking == 0 and narration["ready"],
+                "blockingCount": blocking,
+                "warningCount": warnings,
+                "checks": checks,
+                "narration": narration,
+            }
+
+    # ------------------------------------------------------------------
+    # Typed artifact access and open-folder
+    # ------------------------------------------------------------------
+
+    def artifact(self, run_id: str, key: str) -> ArtifactFile:
+        """Resolve one allow-listed artifact inside the open project's run."""
+        session = self._projects.current()
+        if session is None:
+            raise ConflictError("no project is open", code="no_project")
+        run_dir = _resolve_run_dir(session.path.parent, run_id)
+        spec = _artifact_spec_for_key(key)
+        spec_key, relative, media_type, kind, label = spec
+        if spec_key == "video" and _run_status(run_dir, run_id) != "succeeded":
+            raise _artifact_not_found()
+        path, size = _resolve_contained_file(run_dir, relative)
+        return ArtifactFile(
+            key=spec_key,
+            label=label,
+            filename=Path(relative).name,
+            media_type=media_type,
+            kind=kind,
+            relative_path=f"{_run_path(run_id)}/{relative}",
+            bytes=size,
+            path=path,
+        )
+
+    def open_folder(self, run_id: str) -> dict[str, Any]:
+        """Open a validated render run folder in the OS file manager."""
+        session = self._projects.current()
+        if session is None:
+            raise ConflictError("no project is open", code="no_project")
+        run_dir = _resolve_run_dir(session.path.parent, run_id)
+        try:
+            self._folder_opener(run_dir)
+        except AppError:
+            raise
+        except Exception as error:
+            print(
+                "[vouchreel] open render folder failed: "
+                f"{type(error).__name__}",
+                flush=True,
+            )
+            raise AppError(
+                "the render folder could not be opened",
+                code="open_folder_failed",
+                status=500,
+            ) from None
+        return {"opened": True, "runId": run_id}
+
     @staticmethod
     def _find_latest(project_dir: Path) -> tuple[Path, str] | None:
         base = project_dir / RUNS_DIRECTORY
-        if not base.is_dir():
+        if base.is_symlink() or not base.is_dir():
+            return None
+        try:
+            base_resolved = base.resolve()
+            base_resolved.relative_to(project_dir.resolve())
+        except (OSError, ValueError):
             return None
         candidates: list[tuple[int, str, Path]] = []
         for child in base.iterdir():
             if child.is_symlink() or not child.is_dir():
                 continue
-            if not child.name.startswith("run-"):
-                continue
-            manifest = child / MANIFEST_FILENAME
             try:
+                resolved = child.resolve()
+                if resolved.parent != base_resolved:
+                    continue
+                manifest = resolved / MANIFEST_FILENAME
                 if manifest.is_file():
                     stamp = manifest.stat().st_mtime_ns
                 else:
-                    stamp = child.stat().st_mtime_ns
+                    stamp = resolved.stat().st_mtime_ns
             except OSError:
                 continue
-            candidates.append((stamp, child.name, child))
+            if not child.name.startswith("run-"):
+                continue
+            candidates.append((stamp, child.name, resolved))
         if not candidates:
             return None
         _, name, path = max(candidates, key=lambda item: (item[0], item[1]))

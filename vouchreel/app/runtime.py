@@ -32,6 +32,8 @@ class Application:
         desktop_shell: bool = False,
         verification_runner=None,
         render_runner=None,
+        render_preflight_runner=None,
+        render_folder_opener=None,
     ) -> None:
         self.token = secrets.token_urlsafe(32)
         self.jobs = JobManager()
@@ -40,7 +42,11 @@ class Application:
             self.projects, self.jobs, runner=verification_runner
         )
         self.render = RenderService(
-            self.projects, self.jobs, runner=render_runner
+            self.projects,
+            self.jobs,
+            runner=render_runner,
+            preflight_runner=render_preflight_runner,
+            folder_opener=render_folder_opener,
         )
         self.desktop_shell = desktop_shell
         self._static_dir = Path(static_dir) if static_dir is not None else STATIC_DIRECTORY

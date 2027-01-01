@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 from pathlib import Path
 import threading
 import time
@@ -13,6 +14,7 @@ from typer.testing import CliRunner
 import yaml
 
 import vouchreel.cli as cli
+import vouchreel.doctor as doctor
 import vouchreel.app.rendering as rendering
 from vouchreel.app.runtime import Application
 from vouchreel.config import load_project
@@ -32,6 +34,30 @@ def request(application, method, path, body=None):
     payload = json.loads(response.read().decode("utf-8"))
     connection.close()
     return response.status, payload
+
+
+def binary_request(application, method, path, *, token="__default__", headers=None):
+    connection = http.client.HTTPConnection(
+        "127.0.0.1", application.api.port, timeout=10
+    )
+    outgoing = dict(headers or {})
+    if token == "__default__":
+        outgoing["Authorization"] = f"Bearer {application.token}"
+    elif token is not None:
+        outgoing["Authorization"] = f"Bearer {token}"
+    connection.request(method, path, headers=outgoing)
+    response = connection.getresponse()
+    payload = response.read()
+    response_headers = {
+        key.lower(): value for key, value in response.getheaders()
+    }
+    connection.close()
+    return response.status, response_headers, payload
+
+
+def json_payload(headers, payload):
+    assert headers.get("content-type", "").startswith("application/json")
+    return json.loads(payload.decode("utf-8"))
 
 
 def wait_for_job(application, job_id, timeout=10):
@@ -93,13 +119,15 @@ def apps(tmp_path):
     """Factory that starts applications with a fresh project and cleans up."""
     created: list[Application] = []
 
-    def start(runner=None):
+    def start(runner=None, preflight_runner=None, folder_opener=None):
         parent = tmp_path / f"Projects-{len(created)}"
         parent.mkdir()
         application = Application(
             recent_path=tmp_path / "state" / f"recent-{len(created)}.json",
             static_dir=tmp_path / "static",
             render_runner=runner,
+            render_preflight_runner=preflight_runner,
+            render_folder_opener=folder_opener,
         )
         application.start()
         created.append(application)
@@ -129,6 +157,24 @@ def test_render_routes_require_open_project(tmp_path):
             application, "POST", "/api/projects/render/run", {}
         )
         assert status == 409 and payload["error"]["code"] == "no_project"
+        status, payload = request(
+            application, "GET", "/api/projects/render/preflight"
+        )
+        assert status == 409 and payload["error"]["code"] == "no_project"
+        status, payload = request(
+            application,
+            "POST",
+            "/api/projects/render/open-folder",
+            {"runId": "run-20260101T000000Z-abcdef"},
+        )
+        assert status == 409 and payload["error"]["code"] == "no_project"
+        status, headers, body = binary_request(
+            application,
+            "GET",
+            "/api/projects/render/runs/run-20260101T000000Z-abcdef/artifacts/video",
+        )
+        assert status == 409
+        assert json_payload(headers, body)["error"]["code"] == "no_project"
     finally:
         application.shutdown()
 
@@ -987,3 +1033,817 @@ def test_cli_render_command_behavior_is_unchanged(tmp_path, monkeypatch):
     }
     report = json.loads((output / "report.json").read_text(encoding="utf-8"))
     assert report["duration_seconds"] == 1.5
+
+
+# ---------------------------------------------------------------------------
+# GUI-05.2 — preflight
+# ---------------------------------------------------------------------------
+
+
+def _preflight_result(checks, narration=None):
+    return {
+        "checks": checks,
+        "narration": narration
+        or {
+            "managed": False,
+            "state": "not_applicable",
+            "ready": True,
+            "reasons": [],
+            "message": None,
+        },
+    }
+
+
+def _snapshot_tree(root):
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def test_preflight_ready_environment(apps):
+    calls = []
+
+    def preflight_runner(project, project_path):
+        calls.append((project, project_path))
+        return _preflight_result(
+            [
+                {
+                    "name": "FFmpeg (PATH)",
+                    "status": "PASS",
+                    "message": "ffmpeg ready",
+                    "remediation": None,
+                },
+                {
+                    "name": "Browser",
+                    "status": "PASS",
+                    "message": "browser ready",
+                    "remediation": None,
+                },
+                {
+                    "name": "Font",
+                    "status": "INFO",
+                    "message": "system font",
+                    "remediation": None,
+                },
+            ]
+        )
+
+    application, project_dir = apps(
+        lambda p, o: succeeded_evidence(o), preflight_runner=preflight_runner
+    )
+    status, payload = request(
+        application, "GET", "/api/projects/render/preflight"
+    )
+    assert status == 200
+    preflight = payload["preflight"]
+    assert preflight["ready"] is True
+    assert preflight["blockingCount"] == 0
+    assert preflight["warningCount"] == 0
+    assert preflight["checkedAt"]
+    assert preflight["projectSha256"] == _project_hash(
+        application.projects.current().project
+    )
+    assert preflight["checks"][0] == {
+        "name": "FFmpeg (PATH)",
+        "status": "PASS",
+        "message": "ffmpeg ready",
+        "remediation": None,
+    }
+    assert [check["status"] for check in preflight["checks"]] == [
+        "PASS",
+        "PASS",
+        "INFO",
+    ]
+    assert preflight["narration"] == {
+        "managed": False,
+        "state": "not_applicable",
+        "ready": True,
+        "reasons": [],
+        "message": None,
+    }
+    assert len(calls) == 1
+    assert calls[0][0] is application.projects.current().project
+    assert calls[0][1].resolve() == (project_dir / "workflow.yaml").resolve()
+    assert str(project_dir) not in json.dumps(payload)
+
+
+def test_preflight_missing_required_dependency_is_completed_not_ready(apps):
+    def preflight_runner(project, project_path):
+        return _preflight_result(
+            [
+                {
+                    "name": "FFmpeg",
+                    "status": "FAIL",
+                    "message": "FFmpeg was not found.",
+                    "remediation": "Install FFmpeg.",
+                },
+                {
+                    "name": "Font",
+                    "status": "WARNING",
+                    "message": "fallback font in use",
+                    "remediation": "Install the configured font.",
+                },
+            ]
+        )
+
+    application, _ = apps(
+        lambda p, o: succeeded_evidence(o), preflight_runner=preflight_runner
+    )
+    status, payload = request(
+        application, "GET", "/api/projects/render/preflight"
+    )
+    assert status == 200
+    preflight = payload["preflight"]
+    assert preflight["ready"] is False
+    assert preflight["blockingCount"] == 1
+    assert preflight["warningCount"] == 1
+    assert preflight["checks"][0]["status"] == "FAIL"
+    assert preflight["checks"][0]["remediation"] == "Install FFmpeg."
+    assert str(application.token) not in json.dumps(payload)
+
+
+def test_preflight_managed_narration_not_ready(apps):
+    def preflight_runner(project, project_path):
+        return _preflight_result(
+            [
+                {
+                    "name": "FFmpeg",
+                    "status": "PASS",
+                    "message": "ffmpeg ready",
+                    "remediation": None,
+                }
+            ],
+            {
+                "managed": True,
+                "state": "not_approved",
+                "ready": False,
+                "reasons": ["approval file does not exist"],
+                "message": "Managed narration is not approved.",
+            },
+        )
+
+    application, _ = apps(
+        lambda p, o: succeeded_evidence(o), preflight_runner=preflight_runner
+    )
+    status, payload = request(
+        application, "GET", "/api/projects/render/preflight"
+    )
+    assert status == 200
+    preflight = payload["preflight"]
+    assert preflight["ready"] is False
+    assert preflight["blockingCount"] == 0
+    assert preflight["narration"]["managed"] is True
+    assert preflight["narration"]["state"] == "not_approved"
+    assert preflight["narration"]["ready"] is False
+    assert preflight["narration"]["reasons"] == ["approval file does not exist"]
+    assert preflight["narration"]["message"] == "Managed narration is not approved."
+
+
+def test_default_preflight_runner_reuses_doctor_and_is_read_only(apps, monkeypatch):
+    calls = []
+
+    def fake_run_checks(project):
+        calls.append(project)
+        return [
+            doctor.Diagnostic(doctor.PASS, "FFmpeg", "ffmpeg ready"),
+            doctor.Diagnostic(
+                doctor.WARNING, "Font", "fallback font in use", "Install the font."
+            ),
+        ]
+
+    monkeypatch.setattr(doctor, "run_checks", fake_run_checks)
+    application, project_dir = apps(lambda p, o: succeeded_evidence(o))
+    before = _snapshot_tree(project_dir)
+    status, payload = request(
+        application, "GET", "/api/projects/render/preflight"
+    )
+    assert status == 200
+    preflight = payload["preflight"]
+    assert preflight["ready"] is True
+    assert preflight["blockingCount"] == 0
+    assert preflight["warningCount"] == 1
+    assert preflight["checks"] == [
+        {
+            "name": "FFmpeg",
+            "status": "PASS",
+            "message": "ffmpeg ready",
+            "remediation": None,
+        },
+        {
+            "name": "Font",
+            "status": "WARNING",
+            "message": "fallback font in use",
+            "remediation": "Install the font.",
+        },
+    ]
+    assert preflight["narration"]["managed"] is False
+    assert preflight["narration"]["state"] == "not_applicable"
+    assert calls == [application.projects.current().project]
+    assert _snapshot_tree(project_dir) == before
+
+
+def test_default_preflight_managed_narration_is_read_only(apps, monkeypatch):
+    monkeypatch.setattr(
+        doctor,
+        "run_checks",
+        lambda project: [doctor.Diagnostic(doctor.PASS, "FFmpeg", "ffmpeg ready")],
+    )
+    application, project_dir = apps(lambda p, o: succeeded_evidence(o))
+    narration_dir = project_dir / "narration"
+    narration_dir.mkdir()
+    script = {
+        "schema_version": 1,
+        "segments": [
+            {
+                "id": "seg-001",
+                "step": 1,
+                "text": "Pause briefly.",
+                "status": "ready",
+                "overflow": "block",
+                "provenance": {"kind": "user", "generator": "test"},
+            }
+        ],
+    }
+    (narration_dir / "script.yaml").write_text(
+        yaml.safe_dump(script, sort_keys=False), encoding="utf-8"
+    )
+    before = _snapshot_tree(project_dir)
+    status, payload = request(
+        application, "GET", "/api/projects/render/preflight"
+    )
+    assert status == 200
+    preflight = payload["preflight"]
+    assert preflight["ready"] is False
+    assert preflight["blockingCount"] == 0
+    assert preflight["narration"]["managed"] is True
+    assert preflight["narration"]["state"] == "not_approved"
+    assert preflight["narration"]["ready"] is False
+    assert preflight["narration"]["reasons"]
+    assert preflight["narration"]["message"]
+    dump = json.dumps(payload)
+    assert str(project_dir) not in dump
+    assert str(project_dir.resolve()) not in dump
+    assert "Traceback" not in dump
+    assert _snapshot_tree(project_dir) == before
+    assert not (narration_dir / "approval.yaml").exists()
+
+
+def test_preflight_unavailable_and_malformed_results_are_safe(apps, monkeypatch):
+    def broken(project, project_path):
+        raise RuntimeError(f"secret preflight failure at {project_path}")
+
+    application, project_dir = apps(
+        lambda p, o: succeeded_evidence(o), preflight_runner=broken
+    )
+    status, payload = request(
+        application, "GET", "/api/projects/render/preflight"
+    )
+    assert status == 500
+    assert payload["error"]["code"] == "render_preflight_failed"
+    dump = json.dumps(payload)
+    assert "secret preflight failure" not in dump
+    assert str(project_dir) not in dump
+    assert "Traceback" not in dump
+
+    application, _ = apps(
+        lambda p, o: succeeded_evidence(o),
+        preflight_runner=lambda project, path: {"checks": "invalid"},
+    )
+    status, payload = request(
+        application, "GET", "/api/projects/render/preflight"
+    )
+    assert status == 500
+    assert payload["error"]["code"] == "render_preflight_failed"
+
+    def broken_doctor(project):
+        raise RuntimeError(f"secret doctor failure at {project}")
+
+    monkeypatch.setattr(doctor, "run_checks", broken_doctor)
+    application, project_dir = apps(lambda p, o: succeeded_evidence(o))
+    status, payload = request(
+        application, "GET", "/api/projects/render/preflight"
+    )
+    assert status == 500
+    assert payload["error"]["code"] == "render_preflight_failed"
+    dump = json.dumps(payload)
+    assert "secret doctor failure" not in dump
+    assert str(project_dir) not in dump
+    assert "Traceback" not in dump
+
+
+# ---------------------------------------------------------------------------
+# GUI-05.2 — typed artifacts and streaming
+# ---------------------------------------------------------------------------
+
+
+def artifacts_runner(project_path, output_dir):
+    evidence = succeeded_evidence(output_dir, marker="artifacts")
+    (output_dir / "walkthrough.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8"
+    )
+    (output_dir / "events.jsonl").write_text(
+        '{"kind":"step_passed","time":0.1,"step":1,"data":{}}\n',
+        encoding="utf-8",
+    )
+    keyframes = output_dir / "keyframes"
+    keyframes.mkdir()
+    (keyframes / "step-01.png").write_bytes(b"png-one")
+    (keyframes / "step-02.png").write_bytes(b"png-two")
+    (output_dir / "secret.txt").write_text("do not expose", encoding="utf-8")
+    return evidence
+
+
+def render_succeeded(application):
+    status, payload = request(application, "POST", "/api/projects/render/run", {})
+    assert status == 200
+    assert wait_for_job(application, payload["job"]["id"])["state"] == "succeeded"
+    return payload["runId"]
+
+
+def test_render_read_model_lists_existing_typed_artifacts(apps):
+    application, project_dir = apps(artifacts_runner)
+    run_id = render_succeeded(application)
+    status, payload = request(application, "GET", "/api/projects/render")
+    assert status == 200
+    run = payload["render"]["run"]
+    artifacts = run["artifacts"]
+    by_key = {artifact["key"]: artifact for artifact in artifacts}
+    assert list(by_key) == [
+        "video",
+        "subtitles",
+        "events",
+        "report",
+        "visual-report",
+        "manifest",
+        "keyframe-01",
+        "keyframe-02",
+    ]
+    run_path = f"output/render/{run_id}"
+    film = (project_dir / "output" / "render" / run_id / "walkthrough.mp4")
+    assert by_key["video"] == {
+        "key": "video",
+        "label": "Walkthrough video",
+        "filename": "walkthrough.mp4",
+        "mediaType": "video/mp4",
+        "kind": "video",
+        "path": f"{run_path}/walkthrough.mp4",
+        "bytes": film.stat().st_size,
+    }
+    assert by_key["subtitles"]["mediaType"] == "application/x-subrip; charset=utf-8"
+    assert by_key["subtitles"]["kind"] == "subtitles"
+    assert by_key["events"]["mediaType"] == "application/jsonl; charset=utf-8"
+    assert by_key["report"]["mediaType"] == "application/json; charset=utf-8"
+    assert by_key["manifest"]["filename"] == "render-run.json"
+    assert by_key["manifest"]["path"] == f"{run_path}/render-run.json"
+    assert by_key["visual-report"]["path"] == f"{run_path}/visual-report.json"
+    assert by_key["keyframe-01"] == {
+        "key": "keyframe-01",
+        "label": "Keyframe 01",
+        "filename": "step-01.png",
+        "mediaType": "image/png",
+        "kind": "image",
+        "path": f"{run_path}/keyframes/step-01.png",
+        "bytes": len(b"png-one"),
+    }
+    assert "failure" not in by_key
+    assert "ffmpeg-log" not in by_key
+    assert "validation-log" not in by_key
+    assert "secret" not in by_key
+    dump = json.dumps(payload)
+    assert str(project_dir) not in dump
+    assert "secret.txt" not in dump
+
+
+def test_failed_run_lists_failure_artifacts_but_never_partial_video(apps):
+    def failing_runner(project_path, output_dir):
+        (output_dir / "walkthrough.mp4").write_bytes(b"partial video")
+        (output_dir / "failure.png").write_bytes(b"failure-image")
+        (output_dir / "ffmpeg.log").write_text("ffmpeg failed", encoding="utf-8")
+        raise RuntimeError("render broke")
+
+    application, project_dir = apps(failing_runner)
+    status, payload = request(application, "POST", "/api/projects/render/run", {})
+    assert status == 200
+    assert wait_for_job(application, payload["job"]["id"])["state"] == "failed"
+    run_id = payload["runId"]
+    status, payload = request(application, "GET", "/api/projects/render")
+    assert status == 200
+    by_key = {
+        artifact["key"]: artifact
+        for artifact in payload["render"]["run"]["artifacts"]
+    }
+    assert set(by_key) == {"manifest", "failure", "ffmpeg-log"}
+    assert by_key["failure"]["mediaType"] == "image/png"
+    assert by_key["ffmpeg-log"]["mediaType"] == "text/plain; charset=utf-8"
+
+    status, headers, body = binary_request(
+        application,
+        "GET",
+        f"/api/projects/render/runs/{run_id}/artifacts/video",
+    )
+    assert status == 404
+    assert json_payload(headers, body)["error"]["code"] == "render_artifact_not_found"
+    status, headers, body = binary_request(
+        application,
+        "GET",
+        f"/api/projects/render/runs/{run_id}/artifacts/failure",
+    )
+    assert status == 200
+    assert headers["content-type"] == "image/png"
+    assert body == b"failure-image"
+
+
+def test_artifact_unknown_run_key_and_traversal_are_rejected(apps):
+    application, project_dir = apps(artifacts_runner)
+    run_id = render_succeeded(application)
+    base = "/api/projects/render/runs"
+    cases = [
+        (f"{base}/run-unknown/artifacts/video", "render_run_not_found"),
+        (f"{base}/../artifacts/video", "render_run_not_found"),
+        (f"{base}/%2e%2e/artifacts/video", "render_run_not_found"),
+        (f"{base}/run-{run_id[4:]}%2f..%2f..%2fworkflow.yaml/artifacts/video", "render_run_not_found"),
+        (f"{base}/{run_id}/artifacts/secret", "render_artifact_not_found"),
+        (f"{base}/{run_id}/artifacts/ffmpeg-log", "render_artifact_not_found"),
+        (f"{base}/{run_id}/artifacts/%2e%2e", "render_artifact_not_found"),
+        (f"{base}/{run_id}/artifacts/..%2F..%2Fworkflow.yaml", "render_artifact_not_found"),
+        (f"{base}/{run_id}/artifacts/C:%5Csecret", "render_artifact_not_found"),
+    ]
+    for path, code in cases:
+        status, headers, body = binary_request(application, "GET", path)
+        assert status == 404, path
+        payload = json_payload(headers, body)
+        assert payload["error"]["code"] == code, path
+        dump = json.dumps(payload)
+        assert str(project_dir) not in dump
+        assert "do not expose" not in dump
+        assert "Traceback" not in dump
+
+    # Extra path segments never resolve to an artifact.
+    status, headers, body = binary_request(
+        application,
+        "GET",
+        f"{base}/{run_id}/artifacts/video/extra",
+    )
+    assert status == 404
+    assert json_payload(headers, body)["error"]["code"] == "endpoint_not_found"
+
+
+def test_artifact_auth_is_required_and_paths_never_leak(apps):
+    application, project_dir = apps(artifacts_runner)
+    run_id = render_succeeded(application)
+    path = f"/api/projects/render/runs/{run_id}/artifacts/video"
+    for method in ("GET", "HEAD"):
+        for token in (None, "wrong-token"):
+            status, headers, body = binary_request(
+                application, method, path, token=token
+            )
+            assert status == 401
+            if method == "GET":
+                payload = json_payload(headers, body)
+                assert payload["error"]["code"] == "unauthorized"
+                assert str(project_dir) not in json.dumps(payload)
+                assert "Traceback" not in json.dumps(payload)
+            else:
+                assert body == b""
+
+    # An authenticated failure response never includes filesystem paths.
+    status, headers, body = binary_request(
+        application,
+        "GET",
+        f"/api/projects/render/runs/{run_id}/artifacts/ffmpeg-log",
+    )
+    assert status == 404
+    payload = json_payload(headers, body)
+    assert str(project_dir) not in json.dumps(payload)
+    assert str(project_dir.resolve()) not in json.dumps(payload)
+
+
+def test_artifact_full_get_head_and_range_requests(apps):
+    content = b"0123456789abcdef"
+
+    def runner(project_path, output_dir):
+        evidence = succeeded_evidence(output_dir, marker="stream")
+        (output_dir / "walkthrough.mp4").write_bytes(content)
+        evidence["bytes"] = len(content)
+        return evidence
+
+    application, project_dir = apps(runner)
+    run_id = render_succeeded(application)
+    path = f"/api/projects/render/runs/{run_id}/artifacts/video"
+
+    status, headers, body = binary_request(application, "GET", path)
+    assert status == 200
+    assert body == content
+    assert headers["content-type"] == "video/mp4"
+    assert headers["content-length"] == str(len(content))
+    assert headers["accept-ranges"] == "bytes"
+    assert headers["cache-control"] == "no-store"
+    assert headers["content-disposition"] == 'inline; filename="walkthrough.mp4"'
+    assert headers["x-content-type-options"] == "nosniff"
+    assert "content-range" not in headers
+    assert str(project_dir) not in json.dumps(headers)
+
+    status, headers, body = binary_request(application, "HEAD", path)
+    assert status == 200
+    assert body == b""
+    assert headers["content-type"] == "video/mp4"
+    assert headers["content-length"] == str(len(content))
+    assert headers["accept-ranges"] == "bytes"
+    assert "content-range" not in headers
+
+    range_cases = [
+        ("bytes=0-3", b"0123", "bytes 0-3/16"),
+        ("bytes=4-", b"456789abcdef", "bytes 4-15/16"),
+        ("bytes=-4", b"cdef", "bytes 12-15/16"),
+        ("bytes=4-100", b"456789abcdef", "bytes 4-15/16"),
+    ]
+    for header, expected, content_range in range_cases:
+        status, headers, body = binary_request(
+            application, "GET", path, headers={"Range": header}
+        )
+        assert status == 206, header
+        assert body == expected, header
+        assert headers["content-range"] == content_range, header
+        assert headers["content-length"] == str(len(expected)), header
+        assert headers["accept-ranges"] == "bytes"
+
+    status, headers, body = binary_request(
+        application, "HEAD", path, headers={"Range": "bytes=0-3"}
+    )
+    assert status == 206
+    assert body == b""
+    assert headers["content-length"] == "4"
+    assert headers["content-range"] == "bytes 0-3/16"
+
+    for header in (
+        "bytes=abc",
+        "bytes=5-2",
+        "bytes=0-1,2-3",
+        "items=0-1",
+        "bytes=-",
+        "bytes=16-",
+        "bytes=100-200",
+    ):
+        status, headers, body = binary_request(
+            application, "GET", path, headers={"Range": header}
+        )
+        assert status == 416, header
+        assert headers["content-range"] == "bytes */16", header
+        payload = json_payload(headers, body)
+        assert payload["error"]["code"] == "range_not_satisfiable"
+        assert str(project_dir) not in json.dumps(payload)
+
+
+def test_artifact_large_file_streams_without_read_bytes(apps, monkeypatch):
+    content = b"0123456789abcdef" * 70000
+
+    def runner(project_path, output_dir):
+        evidence = succeeded_evidence(output_dir, marker="large")
+        (output_dir / "walkthrough.mp4").write_bytes(content)
+        evidence["bytes"] = len(content)
+        return evidence
+
+    application, _ = apps(runner)
+    run_id = render_succeeded(application)
+    path = f"/api/projects/render/runs/{run_id}/artifacts/video"
+    original_read_bytes = Path.read_bytes
+
+    def forbidden_read_bytes(self):
+        if self.name == "walkthrough.mp4":
+            raise AssertionError("artifact must be streamed, not read_bytes")
+        return original_read_bytes(self)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "read_bytes", forbidden_read_bytes)
+        status, headers, body = binary_request(application, "GET", path)
+        assert status == 200
+        assert headers["content-length"] == str(len(content))
+        assert body == content
+        status, headers, body = binary_request(
+            application, "GET", path, headers={"Range": "bytes=0-65535"}
+        )
+        assert status == 206
+        assert len(body) == 65536
+        assert body == content[:65536]
+
+
+def make_directory_link(link, target):
+    try:
+        link.symlink_to(target, target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError):
+        pass
+    if hasattr(os, "name") and os.name == "nt":
+        try:
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+            return True
+        except (OSError, ImportError):
+            pass
+    return False
+
+
+def test_artifact_symlink_escape_is_rejected(apps):
+    application, project_dir = apps(artifacts_runner)
+    run_id = render_succeeded(application)
+    run_dir = project_dir / "output" / "render" / run_id
+    outside = project_dir / "outside-secret.txt"
+    outside.write_text("outside secret", encoding="utf-8")
+    link = run_dir / "failure.png"
+    try:
+        link.symlink_to(outside)
+        file_link_created = True
+    except (OSError, NotImplementedError):
+        file_link_created = False
+    if file_link_created:
+        status, payload = request(application, "GET", "/api/projects/render")
+        keys = {item["key"] for item in payload["render"]["run"]["artifacts"]}
+        assert "failure" not in keys
+        status, headers, body = binary_request(
+            application,
+            "GET",
+            f"/api/projects/render/runs/{run_id}/artifacts/failure",
+        )
+        assert status == 404
+        assert (
+            json_payload(headers, body)["error"]["code"]
+            == "render_artifact_not_found"
+        )
+
+    outside_dir = project_dir / "outside-run"
+    outside_dir.mkdir()
+    (outside_dir / "walkthrough.mp4").write_bytes(b"outside video")
+    escape_run = (
+        project_dir / "output" / "render" / "run-20260101T000000Z-escape"
+    )
+    if make_directory_link(escape_run, outside_dir):
+        status, headers, body = binary_request(
+            application,
+            "GET",
+            "/api/projects/render/runs/run-20260101T000000Z-escape/artifacts/video",
+        )
+        assert status == 404
+        assert (
+            json_payload(headers, body)["error"]["code"] == "render_run_not_found"
+        )
+
+    outside_keyframes = project_dir / "outside-keyframes"
+    outside_keyframes.mkdir()
+    (outside_keyframes / "step-09.png").write_bytes(b"escaped keyframe")
+    keyframes_dir = run_dir / "keyframes"
+    if keyframes_dir.exists():
+        import shutil
+
+        shutil.rmtree(keyframes_dir)
+    keyframes_linked = make_directory_link(keyframes_dir, outside_keyframes)
+    if keyframes_linked:
+        status, payload = request(application, "GET", "/api/projects/render")
+        keys = {item["key"] for item in payload["render"]["run"]["artifacts"]}
+        assert "keyframe-09" not in keys
+        status, headers, body = binary_request(
+            application,
+            "GET",
+            f"/api/projects/render/runs/{run_id}/artifacts/keyframe-09",
+        )
+        assert status == 404
+        assert (
+            json_payload(headers, body)["error"]["code"]
+            == "render_artifact_not_found"
+        )
+    if not file_link_created and not keyframes_linked:
+        pytest.skip("symlinks and junctions are not available in this environment")
+
+
+# ---------------------------------------------------------------------------
+# GUI-05.2 — open folder
+# ---------------------------------------------------------------------------
+
+
+def test_open_folder_uses_injected_opener_and_is_not_automatic(apps):
+    opened = []
+    application, project_dir = apps(
+        lambda p, o: succeeded_evidence(o), folder_opener=opened.append
+    )
+    run_id = render_succeeded(application)
+    assert opened == []
+
+    status, payload = request(
+        application,
+        "POST",
+        "/api/projects/render/open-folder",
+        {"runId": run_id},
+    )
+    assert status == 200
+    assert payload == {"opened": True, "runId": run_id}
+    assert len(opened) == 1
+    assert opened[0].resolve() == (
+        project_dir / "output" / "render" / run_id
+    ).resolve()
+
+    status, payload = request(
+        application, "POST", "/api/projects/render/open-folder", {}
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_request"
+    assert len(opened) == 1
+
+    # A later failed render still does not open anything automatically.
+    application, _ = apps(
+        lambda p, o: (_ for _ in ()).throw(RuntimeError("failed")),
+        folder_opener=opened.append,
+    )
+    status, payload = request(application, "POST", "/api/projects/render/run", {})
+    assert status == 200
+    assert wait_for_job(application, payload["job"]["id"])["state"] == "failed"
+    assert len(opened) == 1
+
+
+def test_open_folder_rejects_unknown_and_traversal_runs(apps):
+    opened = []
+    application, project_dir = apps(
+        lambda p, o: succeeded_evidence(o), folder_opener=opened.append
+    )
+    render_succeeded(application)
+    for run_id in (
+        "run-missing",
+        "../workflow.yaml",
+        "..",
+        "run-..",
+        "C:\\Windows",
+        "",
+    ):
+        status, payload = request(
+            application,
+            "POST",
+            "/api/projects/render/open-folder",
+            {"runId": run_id},
+        )
+        assert status == 404, run_id
+        assert payload["error"]["code"] == "render_run_not_found"
+        dump = json.dumps(payload)
+        assert str(project_dir) not in dump
+        assert "Traceback" not in dump
+    assert opened == []
+
+
+def test_open_folder_failure_and_unsupported_platform_are_safe(apps, monkeypatch):
+    def broken_opener(folder):
+        raise RuntimeError(f"secret opener failure for {folder}")
+
+    application, project_dir = apps(
+        lambda p, o: succeeded_evidence(o), folder_opener=broken_opener
+    )
+    run_id = render_succeeded(application)
+    status, payload = request(
+        application,
+        "POST",
+        "/api/projects/render/open-folder",
+        {"runId": run_id},
+    )
+    assert status == 500
+    assert payload["error"]["code"] == "open_folder_failed"
+    dump = json.dumps(payload)
+    assert "secret opener failure" not in dump
+    assert str(project_dir) not in dump
+    assert "Traceback" not in dump
+
+    application, project_dir = apps(lambda p, o: succeeded_evidence(o))
+    run_id = "run-20260101T000000Z-manual"
+    (project_dir / "output" / "render" / run_id).mkdir(parents=True)
+    monkeypatch.setattr(rendering.sys, "platform", "linux")
+    status, payload = request(
+        application,
+        "POST",
+        "/api/projects/render/open-folder",
+        {"runId": run_id},
+    )
+    assert status == 500
+    assert payload["error"]["code"] == "open_folder_unsupported"
+    assert str(project_dir) not in json.dumps(payload)
+
+
+def test_open_folder_rejects_symlink_escape(apps):
+    opened = []
+    application, project_dir = apps(
+        lambda p, o: succeeded_evidence(o), folder_opener=opened.append
+    )
+    outside = project_dir / "outside-folder"
+    outside.mkdir()
+    escape_run = (
+        project_dir / "output" / "render" / "run-20260101T000000Z-escape"
+    )
+    escape_run.parent.mkdir(parents=True, exist_ok=True)
+    if not make_directory_link(escape_run, outside):
+        pytest.skip("directory symlinks and junctions are not available")
+    status, payload = request(
+        application,
+        "POST",
+        "/api/projects/render/open-folder",
+        {"runId": "run-20260101T000000Z-escape"},
+    )
+    assert status == 404
+    assert payload["error"]["code"] == "render_run_not_found"
+    assert opened == []
