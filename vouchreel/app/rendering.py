@@ -49,8 +49,24 @@ from .projects import ProjectService
 MANIFEST_FILENAME = "render-run.json"
 REPORT_FILENAME = "report.json"
 OUTPUT_FILENAME = "walkthrough.mp4"
+EVENTS_FILENAME = "events.jsonl"
 RUNS_DIRECTORY = "output/render"
 MANIFEST_SCHEMA = 1
+_STAGE_LABELS = {
+    "preflight": "Preflight",
+    "capture": "Capture",
+    "compose": "Compose",
+    "encode": "Encode",
+    "validate": "Validate",
+}
+_STAGE_MESSAGES = {
+    "preflight": "Running preflight checks",
+    "compose": "Composing walkthrough",
+    "encode": "Encoding video with FFmpeg",
+    "validate": "Validating output",
+}
+_SUCCESS_MESSAGE = "Render finished and output validation passed."
+_FAILURE_PROGRESS_MESSAGE = "Render failed."
 _JOB_KIND = "render"
 _RUN_ID_PATTERN = re.compile(r"^run-[0-9A-Za-z_-]+$")
 _KEYFRAME_KEY_PATTERN = re.compile(r"^keyframe-(\d{2})$")
@@ -177,7 +193,9 @@ def _verify_saved_project(project_path: Path, expected_sha256: str) -> None:
         raise _ProjectChangedError
 
 
-def _default_runner(project_path: Path, output_dir: Path) -> dict:
+def _default_runner(
+    project_path: Path, output_dir: Path, on_stage=None
+) -> dict:
     """Run the existing standalone render pipeline.
 
     Imported lazily: ``vouchreel.cli`` pulls in the browser/render stack,
@@ -187,7 +205,10 @@ def _default_runner(project_path: Path, output_dir: Path) -> dict:
     from ..cli import render_project
 
     evidence = render_project(
-        project_path, output_dir, write_resolved_project=True
+        project_path,
+        output_dir,
+        write_resolved_project=True,
+        on_stage=on_stage,
     )
     atomic_write_text(
         output_dir / REPORT_FILENAME,
@@ -910,6 +931,130 @@ def _artifact_files(
     return files
 
 
+@dataclass
+class _RenderProgress:
+    """Live stage progress for one render run (guarded by RenderService lock)."""
+
+    job_id: str
+    run_id: str
+    project_path: Path
+    run_dir: Path
+    capture_total: int | None
+    stage: str | None = None
+    state: str = "active"
+
+
+def _read_capture_events(events_path: Path) -> dict[str, Any]:
+    """Read capture step progress from ``events.jsonl`` truthfully.
+
+    Missing files, empty files and partially written final lines are treated
+    as "no progress yet" rather than as errors. Only step lifecycle events
+    drive the reported step; elapsed time is never used.
+    """
+    result: dict[str, Any] = {
+        "step": None,
+        "failed": False,
+        "completed": False,
+    }
+    try:
+        text = events_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return result
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            record = json.loads(stripped)
+        except ValueError:
+            # A partially written trailing line (or corrupt record) is ignored.
+            continue
+        if not isinstance(record, dict):
+            continue
+        kind = record.get("kind")
+        step = record.get("step")
+        if isinstance(step, bool) or not isinstance(step, int):
+            step = None
+        if kind == "step_started":
+            if step is not None:
+                result["step"] = step
+        elif kind == "step_passed":
+            if step is not None:
+                result["step"] = step
+        elif kind == "step_failed":
+            result["failed"] = True
+            if step is not None:
+                result["step"] = step
+        elif kind == "capture_complete":
+            result["completed"] = True
+    return result
+
+
+def _capture_message(
+    step: int | None, total: int | None, *, failed: bool, completed: bool
+) -> str:
+    if failed:
+        if step is not None and total is not None:
+            return f"Capture failed at step {step} of {total}"
+        if step is not None:
+            return f"Capture failed at step {step}"
+        return "Capture failed"
+    if completed:
+        return "Capture complete"
+    if step is not None:
+        if total is not None:
+            return f"Capturing step {step} of {total}"
+        return f"Capturing step {step}"
+    if total is not None:
+        return f"Capturing workflow ({total} steps)"
+    return "Capturing workflow"
+
+
+def _progress_payload(progress: _RenderProgress) -> dict[str, Any]:
+    """Build the public live-progress view for one render run."""
+    stage = progress.stage
+    label = _STAGE_LABELS.get(stage) if stage is not None else None
+    capture_step: int | None = None
+    capture_total: int | None = progress.capture_total
+    capture_failed = False
+    state = progress.state
+
+    if stage == "capture" and state != "completed":
+        captured = _read_capture_events(progress.run_dir / EVENTS_FILENAME)
+        capture_step = captured["step"]
+        capture_completed = captured["completed"]
+        capture_failed = captured["failed"] or state == "failed"
+        message = _capture_message(
+            capture_step,
+            capture_total,
+            failed=capture_failed,
+            completed=capture_completed and state == "active",
+        )
+        if state == "active" and captured["failed"]:
+            state = "failed"
+    elif state == "failed":
+        message = _FAILURE_PROGRESS_MESSAGE
+    elif state == "completed":
+        message = _SUCCESS_MESSAGE
+    elif stage == "capture":
+        message = _capture_message(
+            None, capture_total, failed=False, completed=True
+        )
+    else:
+        message = _STAGE_MESSAGES.get(stage, "Preparing render")
+
+    return {
+        "jobId": progress.job_id,
+        "runId": progress.run_id,
+        "state": state,
+        "stage": stage,
+        "stageLabel": label,
+        "message": message,
+        "captureStep": capture_step,
+        "captureTotal": capture_total,
+    }
+
+
 class RenderService:
     """Start render runs for the open project and serve the latest run."""
 
@@ -925,11 +1070,13 @@ class RenderService:
         self._projects = projects
         self._jobs = jobs
         self._runner = runner or _default_runner
+        self._runner_is_default = runner is None
         self._preflight_runner = preflight_runner or _default_preflight_runner
         self._folder_opener = folder_opener or _default_folder_opener
         self._lock = threading.Lock()
         self._preflight_lock = threading.Lock()
         self._active_projects: dict[str, Path] = {}
+        self._progress: dict[str, _RenderProgress] = {}
 
     # ------------------------------------------------------------------
     # Latest-run read model
@@ -943,10 +1090,16 @@ class RenderService:
                 raise ConflictError("no project is open", code="no_project")
             project_dir = session.path.parent
             active_job = None
+            progress = None
             active = self._active_job()
             if active is not None and self._active_projects.get(active.id) == session.path:
                 active_job = active.to_dict()
+                record = self._progress.get(active.id)
+                if record is not None and record.project_path == session.path:
+                    progress = _progress_payload(record)
             found = self._find_latest(project_dir)
+            if progress is None and found is not None:
+                progress = self._progress_for_run(found[1], session.path)
             if found is None:
                 return {
                     "available": False,
@@ -955,6 +1108,7 @@ class RenderService:
                     "matchesCurrentProject": None,
                     "run": None,
                     "activeJob": active_job,
+                    "progress": progress,
                 }
             run_dir, run_id = found
             manifest = _read_manifest(run_dir, run_id)
@@ -983,6 +1137,7 @@ class RenderService:
                 "matchesCurrentProject": matches,
                 "run": run,
                 "activeJob": active_job,
+                "progress": progress,
             }
 
     # ------------------------------------------------------------------
@@ -1118,6 +1273,7 @@ class RenderService:
                 )
             project_path = session.path
             project_sha = _saved_project_hash(project_path)
+            capture_total = len(_load_saved_project(project_path).workflow)
             run_dir = self._allocate_run_dir(project_path.parent)
             run_id = run_dir.name
             created_at = _now()
@@ -1126,6 +1282,15 @@ class RenderService:
             )
             initial = job.to_dict()
             self._active_projects[job.id] = project_path
+            # A new run never inherits progress from an earlier run.
+            self._progress.clear()
+            self._progress[job.id] = _RenderProgress(
+                job_id=job.id,
+                run_id=run_id,
+                project_path=project_path,
+                run_dir=run_dir,
+                capture_total=capture_total,
+            )
             thread = threading.Thread(
                 target=self._execute,
                 args=(job.id, project_path, run_dir, project_sha, created_at),
@@ -1136,6 +1301,9 @@ class RenderService:
                 thread.start()
             except Exception:
                 self._active_projects.pop(job.id, None)
+                record = self._progress.get(job.id)
+                if record is not None:
+                    record.state = "failed"
                 self._jobs.fail(
                     job.id,
                     error={"code": "render_failed", "message": _FAILURE_MESSAGE},
@@ -1157,6 +1325,29 @@ class RenderService:
             if job.kind == _JOB_KIND and job.state not in TERMINAL_STATES:
                 return job
         return None
+
+    def _progress_for_run(
+        self, run_id: str, project_path: Path
+    ) -> dict[str, Any] | None:
+        for record in self._progress.values():
+            if record.run_id == run_id and record.project_path == project_path:
+                return _progress_payload(record)
+        return None
+
+    def _set_stage(self, job_id: str, stage: str) -> None:
+        if stage not in _STAGE_LABELS:
+            return
+        with self._lock:
+            record = self._progress.get(job_id)
+            if record is None or record.state != "active":
+                return
+            record.stage = stage
+
+    def _finish_progress(self, job_id: str, state: str) -> None:
+        with self._lock:
+            record = self._progress.get(job_id)
+            if record is not None and record.state == "active":
+                record.state = state
 
     @staticmethod
     def _allocate_run_dir(project_dir: Path) -> Path:
@@ -1206,7 +1397,14 @@ class RenderService:
             self._jobs.start(job_id)
             try:
                 _verify_saved_project(project_path, project_sha)
-                evidence = self._runner(project_path, run_dir)
+                if self._runner_is_default:
+                    evidence = self._runner(
+                        project_path,
+                        run_dir,
+                        on_stage=lambda stage: self._set_stage(job_id, stage),
+                    )
+                else:
+                    evidence = self._runner(project_path, run_dir)
                 # The engine loads the saved YAML while running; confirm it is
                 # still the document whose hash the manifest will record before
                 # accepting any evidence or writing a success manifest.
@@ -1261,8 +1459,12 @@ class RenderService:
                 )
                 return
             self._jobs.succeed(
-                job_id, "Render finished and output validation passed."
+                job_id, _SUCCESS_MESSAGE
             )
+            self._finish_progress(job_id, "completed")
         finally:
             with self._lock:
                 self._active_projects.pop(job_id, None)
+                record = self._progress.get(job_id)
+                if record is not None and record.state == "active":
+                    record.state = "failed"

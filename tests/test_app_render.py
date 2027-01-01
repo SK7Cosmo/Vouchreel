@@ -310,10 +310,13 @@ def test_runs_use_fresh_unique_directories_and_never_overwrite(apps):
 def test_default_runner_delegates_to_cli_pipeline_and_writes_report(apps, monkeypatch):
     calls = {}
 
-    def fake_render_project(project, output, *, write_resolved_project=False):
+    def fake_render_project(
+        project, output, *, write_resolved_project=False, on_stage=None
+    ):
         calls["project"] = project
         calls["output"] = output
         calls["write_resolved_project"] = write_resolved_project
+        calls["on_stage"] = on_stage
         return succeeded_evidence(output, duration=7.0, marker="cli")
 
     monkeypatch.setattr(cli, "render_project", fake_render_project)
@@ -322,6 +325,7 @@ def test_default_runner_delegates_to_cli_pipeline_and_writes_report(apps, monkey
     assert status == 200
     finished = wait_for_job(application, payload["job"]["id"])
     assert finished["state"] == "succeeded", finished
+    assert callable(calls["on_stage"])
     assert calls["project"].resolve() == (project_dir / "workflow.yaml").resolve()
     assert calls["output"].parent.resolve() == (
         project_dir / "output" / "render"
@@ -1335,6 +1339,256 @@ def test_default_preflight_managed_narration_is_read_only(apps, monkeypatch):
     assert "Traceback" not in dump
     assert _snapshot_tree(project_dir) == before
     assert not (narration_dir / "approval.yaml").exists()
+
+
+# ---------------------------------------------------------------------------
+# GUI-05.3 — truthful render progress and stage reporting
+# ---------------------------------------------------------------------------
+
+
+def _fake_stage_render_project(monkeypatch, body):
+    def fake_render_project(
+        project, output, *, write_resolved_project=False, on_stage=None
+    ):
+        return body(project, output, on_stage)
+
+    monkeypatch.setattr(cli, "render_project", fake_render_project)
+
+
+def test_render_progress_exposes_stages_and_capture_steps(apps, monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    seen_total = {}
+
+    def body(project, output, on_stage):
+        loaded = load_project(project) if isinstance(project, Path) else project
+        seen_total["value"] = len(loaded.workflow)
+        on_stage("preflight")
+        on_stage("capture")
+        total = len(loaded.workflow)
+        events = [
+            {"kind": "step_started", "time": 0.1, "step": 1, "data": {}},
+            {"kind": "step_passed", "time": 0.2, "step": 1, "data": {}},
+            {
+                "kind": "step_started",
+                "time": 0.3,
+                "step": total,
+                "data": {},
+            },
+        ]
+        text = "\n".join(json.dumps(item) for item in events)
+        # A partially written final line must not break progress reading.
+        text += '\n{"kind": "step_passed", "step": ' + str(total)
+        (output / "events.jsonl").write_text(text, encoding="utf-8")
+        entered.set()
+        assert release.wait(timeout=10)
+        on_stage("compose")
+        on_stage("encode")
+        on_stage("validate")
+        return succeeded_evidence(output)
+
+    _fake_stage_render_project(monkeypatch, body)
+    application, project_dir = apps(None)
+    try:
+        status, payload = request(
+            application, "POST", "/api/projects/render/run", {}
+        )
+        assert status == 200
+        assert entered.wait(timeout=10)
+        total = len(load_project(project_dir / "workflow.yaml").workflow)
+        assert seen_total["value"] == total
+
+        status, body_payload = request(application, "GET", "/api/projects/render")
+        assert status == 200
+        progress = body_payload["render"]["progress"]
+        assert progress == {
+            "jobId": payload["job"]["id"],
+            "runId": payload["runId"],
+            "state": "active",
+            "stage": "capture",
+            "stageLabel": "Capture",
+            "message": f"Capturing step {total} of {total}",
+            "captureStep": total,
+            "captureTotal": total,
+        }
+
+        release.set()
+        assert wait_for_job(application, payload["job"]["id"])["state"] == "succeeded"
+        status, final_payload = request(
+            application, "GET", "/api/projects/render"
+        )
+        final = final_payload["render"]["progress"]
+        assert final["state"] == "completed"
+        assert final["stage"] == "validate"
+        assert final["stageLabel"] == "Validate"
+        assert final["captureStep"] is None
+        assert final["message"] == rendering._SUCCESS_MESSAGE
+
+        # A new run starts with fresh progress, never the old terminal state.
+        status, second = request(
+            application, "POST", "/api/projects/render/run", {}
+        )
+        assert status == 200
+        assert second["runId"] != payload["runId"]
+        assert wait_for_job(application, second["job"]["id"])["state"] == "succeeded"
+        status, after_second = request(application, "GET", "/api/projects/render")
+        assert after_second["render"]["progress"]["runId"] == second["runId"]
+    finally:
+        release.set()
+
+
+def test_render_progress_handles_missing_and_empty_events_file(apps, monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+
+    def body(project, output, on_stage):
+        on_stage("capture")
+        entered.set()
+        assert release.wait(timeout=10)
+        return succeeded_evidence(output)
+
+    _fake_stage_render_project(monkeypatch, body)
+    application, project_dir = apps(None)
+    try:
+        status, payload = request(
+            application, "POST", "/api/projects/render/run", {}
+        )
+        assert status == 200
+        assert entered.wait(timeout=10)
+        total = len(load_project(project_dir / "workflow.yaml").workflow)
+
+        # events.jsonl does not exist yet.
+        status, body_payload = request(application, "GET", "/api/projects/render")
+        progress = body_payload["render"]["progress"]
+        assert progress["state"] == "active"
+        assert progress["stage"] == "capture"
+        assert progress["captureStep"] is None
+        assert progress["captureTotal"] == total
+        assert progress["message"] == f"Capturing workflow ({total} steps)"
+
+        # Empty event file.
+        (project_dir / payload["runPath"] / "events.jsonl").write_text(
+            "", encoding="utf-8"
+        )
+        status, body_payload = request(application, "GET", "/api/projects/render")
+        progress = body_payload["render"]["progress"]
+        assert progress["captureStep"] is None
+        assert progress["state"] == "active"
+
+        release.set()
+        assert wait_for_job(application, payload["job"]["id"])["state"] == "succeeded"
+    finally:
+        release.set()
+
+
+def test_capture_failure_progress_is_truthful_and_terminal(apps, monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+
+    def body(project, output, on_stage):
+        on_stage("capture")
+        (output / "events.jsonl").write_text(
+            "\n".join(
+                [
+                    json.dumps(
+                        {"kind": "step_started", "time": 0.1, "step": 1, "data": {}}
+                    ),
+                    json.dumps(
+                        {
+                            "kind": "step_failed",
+                            "time": 0.2,
+                            "step": 1,
+                            "data": {"error": {"category": "target", "reason": "target_missing"}},
+                        }
+                    ),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        entered.set()
+        assert release.wait(timeout=10)
+        raise RuntimeError("secret capture failure")
+
+    _fake_stage_render_project(monkeypatch, body)
+    application, project_dir = apps(None)
+    try:
+        status, payload = request(
+            application, "POST", "/api/projects/render/run", {}
+        )
+        assert status == 200
+        assert entered.wait(timeout=10)
+        total = len(load_project(project_dir / "workflow.yaml").workflow)
+
+        status, body_payload = request(application, "GET", "/api/projects/render")
+        progress = body_payload["render"]["progress"]
+        assert progress["state"] == "failed"
+        assert progress["stage"] == "capture"
+        assert progress["captureStep"] == 1
+        assert progress["captureTotal"] == total
+        assert progress["message"] == f"Capture failed at step 1 of {total}"
+
+        release.set()
+        finished = wait_for_job(application, payload["job"]["id"])
+        assert finished["state"] == "failed"
+        status, final_payload = request(
+            application, "GET", "/api/projects/render"
+        )
+        final = final_payload["render"]["progress"]
+        assert final["state"] == "failed"
+        assert final["stage"] == "capture"
+        assert final["message"] == f"Capture failed at step 1 of {total}"
+        assert final_payload["render"]["activeJob"] is None
+        assert "secret capture failure" not in json.dumps(final_payload)
+    finally:
+        release.set()
+
+
+def test_two_argument_runners_remain_compatible_and_progress_never_leaks(apps):
+    gate = threading.Event()
+    started = threading.Event()
+
+    def runner(project_path, output_dir):
+        started.set()
+        assert gate.wait(timeout=10)
+        return succeeded_evidence(output_dir)
+
+    application, _ = apps(runner)
+    try:
+        status, first = request(
+            application, "POST", "/api/projects/render/run", {}
+        )
+        assert status == 200
+        assert started.wait(timeout=10)
+        status, payload = request(application, "GET", "/api/projects/render")
+        progress = payload["render"]["progress"]
+        assert progress["jobId"] == first["job"]["id"]
+        assert progress["runId"] == first["runId"]
+        assert progress["state"] == "active"
+        assert progress["stage"] is None
+        assert progress["stageLabel"] is None
+        assert progress["captureStep"] is None
+        assert progress["captureTotal"] is not None
+        gate.set()
+        assert wait_for_job(application, first["job"]["id"])["state"] == "succeeded"
+
+        gate.clear()
+        started.clear()
+        status, second = request(
+            application, "POST", "/api/projects/render/run", {}
+        )
+        assert status == 200
+        assert started.wait(timeout=10)
+        status, payload = request(application, "GET", "/api/projects/render")
+        progress = payload["render"]["progress"]
+        assert progress["jobId"] == second["job"]["id"]
+        assert progress["runId"] == second["runId"]
+        assert progress["state"] == "active"
+        assert progress["stage"] is None
+        gate.set()
+        assert wait_for_job(application, second["job"]["id"])["state"] == "succeeded"
+    finally:
+        gate.set()
 
 
 def test_preflight_unavailable_and_malformed_results_are_safe(apps, monkeypatch):
