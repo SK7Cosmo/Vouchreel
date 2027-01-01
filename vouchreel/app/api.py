@@ -69,7 +69,11 @@ def _parse_artifact_path(path: str) -> tuple[str, str] | None:
 
 
 def _range_number(text: str) -> int | None:
-    """Parse a bounded non-negative decimal range component."""
+    """Parse a bounded non-negative decimal range component.
+
+    ``None`` means invalid or too large to convert safely; callers decide
+    whether that is unsatisfiable (start) or should saturate (end/suffix).
+    """
     if not text or len(text) > _RANGE_MAX_DIGITS:
         return None
     try:
@@ -88,7 +92,9 @@ def _parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
         return None
     if not start_text:
         suffix = _range_number(end_text)
-        if suffix is None or suffix <= 0:
+        if suffix is None:
+            return 0, size - 1
+        if suffix <= 0:
             return None
         start = max(0, size - suffix)
         return start, size - 1
@@ -98,7 +104,9 @@ def _parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
     if not end_text:
         return start, size - 1
     end = _range_number(end_text)
-    if end is None or end < start:
+    if end is None:
+        return start, size - 1
+    if end < start:
         return None
     return start, min(end, size - 1)
 

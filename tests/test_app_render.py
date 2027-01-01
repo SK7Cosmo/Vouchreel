@@ -1643,7 +1643,7 @@ def test_artifact_full_get_head_and_range_requests(apps):
         assert str(project_dir) not in json.dumps(payload)
 
 
-def test_artifact_excessively_long_range_values_are_416(apps):
+def test_artifact_oversized_range_values_saturate_or_reject(apps):
     content = b"0123456789abcdef"
 
     def runner(project_path, output_dir):
@@ -1657,31 +1657,45 @@ def test_artifact_excessively_long_range_values_are_416(apps):
     path = f"/api/projects/render/runs/{run_id}/artifacts/video"
     huge = "9" * 5000
     over_bound = "9" * 25
-    headers = [
-        f"bytes={huge}-",
-        f"bytes={huge}-{huge}",
-        f"bytes=0-{huge}",
-        f"bytes=-{huge}",
-        f"bytes={over_bound}-",
-        f"bytes=0-{over_bound}",
-        f"bytes=-{over_bound}",
-    ]
-    for header in headers:
-        status, response_headers, body = binary_request(
-            application, "GET", path, headers={"Range": header}
-        )
-        assert status == 416, header[:40]
-        assert response_headers["content-range"] == "bytes */16"
-        payload = json_payload(response_headers, body)
-        assert payload["error"]["code"] == "range_not_satisfiable"
-        assert str(project_dir) not in json.dumps(payload)
 
-    status, response_headers, body = binary_request(
-        application, "HEAD", path, headers={"Range": f"bytes=0-{huge}"}
-    )
-    assert status == 416
-    assert body == b""
-    assert response_headers["content-range"] == "bytes */16"
+    # Oversized start offsets are unsatisfiable.
+    for start in (over_bound, huge):
+        for header in (f"bytes={start}-", f"bytes={start}-{start}"):
+            status, response_headers, body = binary_request(
+                application, "GET", path, headers={"Range": header}
+            )
+            assert status == 416, header[:40]
+            assert response_headers["content-range"] == "bytes */16"
+            payload = json_payload(response_headers, body)
+            assert payload["error"]["code"] == "range_not_satisfiable"
+            assert str(project_dir) not in json.dumps(payload)
+
+    # Oversized end offsets clip to the final byte of the representation.
+    for end in (over_bound, huge):
+        status, response_headers, body = binary_request(
+            application, "GET", path, headers={"Range": f"bytes=4-{end}"}
+        )
+        assert status == 206, end[:8]
+        assert body == content[4:]
+        assert response_headers["content-range"] == "bytes 4-15/16"
+        assert response_headers["content-length"] == str(len(content) - 4)
+
+        status, response_headers, body = binary_request(
+            application, "HEAD", path, headers={"Range": f"bytes=4-{end}"}
+        )
+        assert status == 206, end[:8]
+        assert body == b""
+        assert response_headers["content-range"] == "bytes 4-15/16"
+
+    # Oversized suffix lengths select the entire representation.
+    for suffix in (over_bound, huge):
+        status, response_headers, body = binary_request(
+            application, "GET", path, headers={"Range": f"bytes=-{suffix}"}
+        )
+        assert status == 206, suffix[:8]
+        assert body == content
+        assert response_headers["content-range"] == "bytes 0-15/16"
+        assert response_headers["content-length"] == str(len(content))
 
 
 def test_artifact_large_file_streams_without_read_bytes(apps, monkeypatch):
