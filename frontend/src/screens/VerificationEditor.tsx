@@ -32,6 +32,7 @@ import {
 
 interface VerificationEditorProps {
   projectName: string;
+  projectPath: string;
   projectStepCount: number;
   onOpenWorkflowStep?: (step: number) => void;
 }
@@ -79,6 +80,7 @@ function EventRefList({ refs }: { refs: VerificationEventRef[] }) {
 
 export function VerificationEditor({
   projectName,
+  projectPath,
   projectStepCount,
   onOpenWorkflowStep,
 }: VerificationEditorProps) {
@@ -88,6 +90,7 @@ export function VerificationEditor({
   const [runningJob, setRunningJob] = useState<JobSummary | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const pollTimer = useRef<number | null>(null);
+  const loadRequestId = useRef(0);
 
   const stopPolling = useCallback(() => {
     if (pollTimer.current !== null) {
@@ -97,27 +100,32 @@ export function VerificationEditor({
   }, []);
 
   const load = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
     setLoading(true);
     setLoadError(null);
     try {
       const result = await api.verification();
+      if (requestId !== loadRequestId.current) return;
       setLatest(result.verification);
       const active = result.verification.activeJob;
       if (active) setRunningJob(active);
       else setRunningJob(null);
     } catch (error) {
+      if (requestId !== loadRequestId.current) return;
       setLoadError(errorMessage(error));
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) setLoading(false);
     }
   }, []);
 
   // Re-fetch verification state whenever the project changes so the active
   // job is never attributed to a different project after a project switch.
+  // projectPath (not projectName) is used as the identity because two
+  // distinct projects may share the same display name.
   useEffect(() => {
     void load();
     return stopPolling;
-  }, [load, stopPolling, projectName]);
+  }, [load, stopPolling, projectPath]);
 
   // Poll the tracked job until the engine run reaches a terminal state.
   useEffect(() => {
