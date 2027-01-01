@@ -6,6 +6,7 @@ import {
   statusChipClass,
   statusLabel,
   stepOutcomeMessage,
+  verificationPollIsCurrent,
 } from "../src/screens/verificationPresentation";
 import type {
   VerificationAssertionResult,
@@ -214,5 +215,39 @@ assert(canNavigateToWorkflowStep(true, 2, 3) === true, "valid step may navigate"
 assert(canNavigateToWorkflowStep(false, 2, 3) === false, "stale report must not navigate");
 assert(canNavigateToWorkflowStep(null, 2, 3) === false, "unknown freshness must not navigate");
 assert(canNavigateToWorkflowStep(true, 4, 3) === false, "out-of-range step must not navigate");
+
+// Project-switch identity: same-name projects with different paths are distinct.
+const projectA = { projectPath: "/projects/a/Same Name", generation: 0 };
+const projectB = { projectPath: "/projects/b/Same Name", generation: 0 };
+assert(
+  verificationPollIsCurrent(projectA, { ...projectA }) === true,
+  "poll for the still-active project identity applies",
+);
+assert(
+  verificationPollIsCurrent(projectA, projectB) === false,
+  "same-name projects with different paths must not share poll identity",
+);
+
+// Project switch during an in-flight poll: a poll started on project A must be
+// discarded once the active identity becomes project B, even before any new
+// poll starts.
+const switchedToB = { projectPath: projectB.projectPath, generation: 1 };
+assert(
+  verificationPollIsCurrent(projectA, switchedToB) === false,
+  "in-flight poll from the previous project must be discarded after a switch",
+);
+assert(
+  verificationPollIsCurrent({ ...projectB, generation: 1 }, switchedToB) === true,
+  "poll started on the newly active project applies",
+);
+
+// A -> B -> A round trip returns to the same path but a new generation, so a
+// poll started before the first switch is still stale and cannot overwrite
+// state or trigger a refresh for the new project identity.
+const backToA = { projectPath: projectA.projectPath, generation: 2 };
+assert(
+  verificationPollIsCurrent(projectA, backToA) === false,
+  "poll started before an A -> B -> A switch must remain stale",
+);
 
 console.log("verification presentation checks passed");

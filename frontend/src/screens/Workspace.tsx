@@ -245,6 +245,7 @@ export function Workspace({
           />
         ) : section.id === "verification" ? (
           <VerificationEditor
+            key={project.path}
             projectName={project.name}
             projectPath={project.path}
             projectStepCount={project.stepCount}
