@@ -79,16 +79,26 @@ class VerificationService:
         self._jobs = jobs
         self._runner = runner or _default_runner
         self._lock = threading.Lock()
+        self._active_projects: dict[str, Path] = {}
 
     # ------------------------------------------------------------------
     # Report retrieval
     # ------------------------------------------------------------------
 
     def latest(self) -> dict[str, Any]:
-        """Return the newest GUI/CLI-honoured report for the open project."""
+        """Return the newest GUI/CLI-honoured report for the open project.
+
+        The active verification job is project-scoped: only a job whose
+        captured project path matches the current session is reported as
+        active. A job belonging to another project is not attributed here.
+        """
         with self._lock:
             session = self._projects.require_current()
             project_dir = session.path.parent
+            active_job = None
+            active = self._active_job()
+            if active is not None and self._active_projects.get(active.id) == session.path:
+                active_job = active.to_dict()
             found = self._find_latest(project_dir)
             if found is None:
                 return {
@@ -97,6 +107,7 @@ class VerificationService:
                     "reportPath": None,
                     "matchesCurrentProject": None,
                     "report": None,
+                    "activeJob": active_job,
                 }
             report_path, run_id = found
             report = self._read_report(report_path)
@@ -116,6 +127,7 @@ class VerificationService:
                 "reportPath": relative,
                 "matchesCurrentProject": matches,
                 "report": report,
+                "activeJob": active_job,
             }
 
     @staticmethod
@@ -201,6 +213,7 @@ class VerificationService:
             job = self._jobs.create(
                 _JOB_KIND, "Workflow verification", cancellable=False
             )
+            self._active_projects[job.id] = project_path
             thread = threading.Thread(
                 target=self._execute,
                 args=(job.id, project_path, run_dir),

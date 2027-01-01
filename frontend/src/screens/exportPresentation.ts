@@ -2,6 +2,7 @@ import type {
   JobSummary,
   RenderArtifact,
   RenderLatest,
+  RenderOutput,
   RenderPreflight,
   RenderProgress,
   RenderStage,
@@ -182,7 +183,7 @@ export function renderStartErrorMessage(error: {
   message?: string;
 }): string {
   if (error.code === "render_already_running") {
-    return "A render is already in progress for this project.";
+    return "Another render is already in progress. Wait for it to finish before starting a new render.";
   }
   if (error.code === "no_project") {
     return "Open a project before starting a render.";
@@ -263,6 +264,67 @@ export function formatDuration(seconds: number): string {
   const remainder = whole % 60;
   if (minutes === 0) return `${seconds.toFixed(1)}s`;
   return `${minutes}:${String(remainder).padStart(2, "0")}`;
+}
+
+export interface OutputFactRow {
+  label: string;
+  value: string;
+  muted?: boolean;
+  audio?: boolean;
+}
+
+export function outputAudioFactText(audio: RenderOutput["audio"]): string {
+  if (audio == null) return "No audio track";
+  return `${audio.codec} · decode ${audio.decode}`;
+}
+
+export function outputNoticeLists(
+  visual: RenderOutput["visual"],
+): { warnings: string[]; notes: string[] } {
+  if (!visual) return { warnings: [], notes: [] };
+  const warnings: string[] = [];
+  const seenWarnings = new Set<string>();
+  for (const warning of visual.warnings ?? []) {
+    if (typeof warning !== "string" || warning.trim() === "") continue;
+    if (seenWarnings.has(warning)) continue;
+    seenWarnings.add(warning);
+    warnings.push(warning);
+  }
+  const notes: string[] = [];
+  const seenNotes = new Set<string>();
+  for (const note of visual.notes ?? []) {
+    if (typeof note !== "string" || note.trim() === "") continue;
+    if (seenNotes.has(note) || seenWarnings.has(note)) continue;
+    seenNotes.add(note);
+    notes.push(note);
+  }
+  return { warnings, notes };
+}
+
+export function outputFactRows(output: RenderOutput): OutputFactRow[] {
+  const [width, height] = output.resolution;
+  const rows: OutputFactRow[] = [
+    { label: "Duration", value: formatDuration(output.durationSeconds) },
+    { label: "Resolution", value: `${width}×${height}` },
+    { label: "Frame rate", value: `${output.fps} fps` },
+    { label: "File size", value: formatBytes(output.bytes) },
+    {
+      label: "Audio",
+      value: outputAudioFactText(output.audio),
+      muted: output.audio == null,
+      audio: true,
+    },
+  ];
+  if (output.stepsPassed !== null) {
+    rows.push({ label: "Steps passed", value: String(output.stepsPassed) });
+  }
+  if (output.assertionsPassed !== null) {
+    rows.push({
+      label: "Assertions passed",
+      value: String(output.assertionsPassed),
+    });
+  }
+  return rows;
 }
 
 export function runIsStale(latest: RenderLatest | null): boolean {

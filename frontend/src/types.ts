@@ -279,6 +279,8 @@ export interface VerificationLatest {
   /** Whether the report's project hash matches the currently loaded project. */
   matchesCurrentProject: boolean | null;
   report: VerificationReport | null;
+  /** Active verification job for the current project only (null for another project's job). */
+  activeJob: JobSummary | null;
 }
 
 export interface JobSummary {

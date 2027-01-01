@@ -4478,6 +4478,77 @@ a:focus-visible {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.export-fact-audio dd {
+  font-size: 18px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.export-fact-muted dd {
+  color: var(--muted);
+}
+
+.export-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.export-notice-group {
+  min-width: 0;
+}
+
+.export-notice-title {
+  margin: 0 0 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.export-notice-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.export-notice-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.export-notice-item span {
+  min-width: 0;
+}
+
+.export-notice-item svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.export-notice-warning {
+  border-color: rgba(255, 184, 107, 0.4);
+  background: rgba(255, 184, 107, 0.08);
+  color: var(--amber);
+}
+
 .export-run-actions {
   display: flex;
   align-items: center;
@@ -4671,6 +4742,9 @@ a:focus-visible {
   .export-artifact-actions {
     width: 100%;
     justify-content: flex-start;
+  }
+  .export-facts {
+    grid-template-columns: minmax(0, 1fr);
   }
   .export-actions .btn {
     flex: 1 1 160px;

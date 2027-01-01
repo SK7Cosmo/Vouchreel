@@ -213,6 +213,185 @@ def test_concurrent_run_is_refused_and_failure_is_safe(tmp_path):
         application.shutdown()
 
 
+def test_cross_project_verification_isolation(tmp_path):
+    """CD-02: Verification active job must be project-scoped.
+
+    Project A's active verification job must not be attributed to project B
+    after switching projects. B must receive truthful conflict feedback under
+    the global concurrency policy. A must still be able to discover and
+    reattach to its own job. Terminal completion clears active state.
+    """
+    parent = tmp_path / "Projects"
+    parent.mkdir()
+    gate = threading.Event()
+    started = threading.Event()
+
+    def blocking_runner(project_path, output_dir):
+        started.set()
+        assert gate.wait(timeout=10)
+        project = load_project(Path(project_path))
+        report = build_verification_report(project, [], source=str(project_path))
+        write_verification_report(report, Path(output_dir) / "verification-report.json")
+        return report
+
+    application = Application(
+        recent_path=tmp_path / "state" / "recent.json",
+        static_dir=tmp_path / "static",
+        verification_runner=blocking_runner,
+    )
+    application.start()
+    try:
+        # Create project A; session is A.
+        status, payload = request(
+            application, "POST", "/api/projects/create",
+            {"name": "Project A", "parent": str(parent)},
+        )
+        assert status == 200
+        project_a_dir = Path(payload["project"]["directory"])
+
+        # Start verification on A.
+        status, payload = request(
+            application, "POST", "/api/projects/verification/run", {}
+        )
+        assert status == 200
+        job_a_id = payload["job"]["id"]
+        assert started.wait(timeout=10)
+
+        # A's read model shows its own active job.
+        status, payload = request(application, "GET", "/api/projects/verification")
+        assert status == 200
+        assert payload["verification"]["activeJob"] is not None
+        assert payload["verification"]["activeJob"]["id"] == job_a_id
+        assert payload["verification"]["activeJob"]["state"] in {"pending", "running"}
+
+        # Create/switch to project B.
+        status, payload = request(
+            application, "POST", "/api/projects/create",
+            {"name": "Project B", "parent": str(parent)},
+        )
+        assert status == 200
+        project_b_dir = Path(payload["project"]["directory"])
+
+        # B's read model must NOT show A's job or progress.
+        status, payload = request(application, "GET", "/api/projects/verification")
+        assert status == 200
+        assert payload["verification"]["activeJob"] is None, payload["verification"]
+
+        # B's run attempt gets truthful conflict feedback under global policy.
+        status, payload = request(
+            application, "POST", "/api/projects/verification/run", {}
+        )
+        assert status == 409
+        assert payload["error"]["code"] == "verification_already_running"
+
+        # Switch back to A; A can still discover and reattach to its own job.
+        status, payload = request(
+            application, "POST", "/api/projects/open",
+            {"path": str(project_a_dir / "workflow.yaml")},
+        )
+        assert status == 200
+
+        status, payload = request(application, "GET", "/api/projects/verification")
+        assert status == 200
+        assert payload["verification"]["activeJob"] is not None
+        assert payload["verification"]["activeJob"]["id"] == job_a_id
+
+        # Release the gate; A's job completes.
+        gate.set()
+        finished = wait_for_job(application, job_a_id)
+        assert finished["state"] == "succeeded"
+
+        # Active state clears after terminal completion.
+        status, payload = request(application, "GET", "/api/projects/verification")
+        assert status == 200
+        assert payload["verification"]["activeJob"] is None
+        assert payload["verification"]["available"] is True
+    finally:
+        gate.set()
+        application.shutdown()
+
+
+def test_cross_project_verification_switch_back_and_forth(tmp_path):
+    """CD-02: Switching back and forth does not leak verification job state.
+
+    After A's job reaches a terminal state, opening B must not show any active
+    job, and B must be able to start its own verification run.
+    """
+    parent = tmp_path / "Projects"
+    parent.mkdir()
+
+    def quick_runner(project_path, output_dir):
+        project = load_project(Path(project_path))
+        from vouchreel.verification import build_verification_report, write_verification_report
+        report = build_verification_report(project, [], source=str(project_path))
+        write_verification_report(report, Path(output_dir) / "verification-report.json")
+        return report
+
+    application = Application(
+        recent_path=tmp_path / "state" / "recent.json",
+        static_dir=tmp_path / "static",
+        verification_runner=quick_runner,
+    )
+    application.start()
+    try:
+        # Project A: start and complete verification.
+        status, payload = request(
+            application, "POST", "/api/projects/create",
+            {"name": "Project A", "parent": str(parent)},
+        )
+        assert status == 200
+        project_a_dir = Path(payload["project"]["directory"])
+        status, payload = request(
+            application, "POST", "/api/projects/verification/run", {}
+        )
+        assert status == 200
+        job_a_id = payload["job"]["id"]
+        finished = wait_for_job(application, job_a_id)
+        assert finished["state"] == "succeeded"
+
+        # A's active state is cleared.
+        status, payload = request(application, "GET", "/api/projects/verification")
+        assert status == 200
+        assert payload["verification"]["activeJob"] is None
+
+        # Switch to project B; no active job carried over.
+        status, payload = request(
+            application, "POST", "/api/projects/create",
+            {"name": "Project B", "parent": str(parent)},
+        )
+        assert status == 200
+        project_b_dir = Path(payload["project"]["directory"])
+
+        status, payload = request(application, "GET", "/api/projects/verification")
+        assert status == 200
+        assert payload["verification"]["activeJob"] is None
+        assert payload["verification"]["available"] is False
+
+        # B can start its own verification run.
+        status, payload = request(
+            application, "POST", "/api/projects/verification/run", {}
+        )
+        assert status == 200
+        job_b_id = payload["job"]["id"]
+        assert job_b_id != job_a_id
+        finished_b = wait_for_job(application, job_b_id)
+        assert finished_b["state"] == "succeeded"
+
+        # Switch back to A; A's report is still available, no active job.
+        status, payload = request(
+            application, "POST", "/api/projects/open",
+            {"path": str(project_a_dir / "workflow.yaml")},
+        )
+        assert status == 200
+
+        status, payload = request(application, "GET", "/api/projects/verification")
+        assert status == 200
+        assert payload["verification"]["activeJob"] is None
+        assert payload["verification"]["available"] is True
+    finally:
+        application.shutdown()
+
+
 def make_directory_link(link: Path, target: Path) -> bool:
     import os
 

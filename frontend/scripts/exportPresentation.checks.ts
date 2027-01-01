@@ -7,6 +7,9 @@ import {
   formatBytes,
   isKeyframeArtifact,
   openFolderErrorMessage,
+  outputAudioFactText,
+  outputFactRows,
+  outputNoticeLists,
   preflightCheckTone,
   renderActionState,
   renderArtifactPath,
@@ -20,6 +23,7 @@ import type {
   JobSummary,
   RenderArtifact,
   RenderLatest,
+  RenderOutput,
   RenderPreflight,
   RenderProgress,
 } from "../src/types";
@@ -324,8 +328,13 @@ assert(store.current === null, "released store has no current url");
 // Error messaging stays user-friendly and code-based.
 assert(
   renderStartErrorMessage({ code: "render_already_running" }) ===
-    "A render is already in progress for this project.",
-  "duplicate render error message",
+    "Another render is already in progress. Wait for it to finish before starting a new render.",
+  "cross-project render conflict message is neutral, not attributed to current project",
+);
+assert(
+  renderStartErrorMessage({ code: "render_already_running", message: "detail" }) ===
+    "Another render is already in progress. Wait for it to finish before starting a new render.",
+  "render_already_running ignores stray message field",
 );
 assert(
   renderStartErrorMessage({ message: "The render could not be started." }) ===
@@ -400,5 +409,143 @@ assert(
 assert(formatBytes(512) === "512 B", "bytes formatting");
 assert(formatBytes(2048) === "2.0 KB", "kilobyte formatting");
 assert(formatBytes(2 * 1024 * 1024) === "2.0 MB", "megabyte formatting");
+
+function output(overrides: Partial<RenderOutput> = {}): RenderOutput {
+  return {
+    filename: "walkthrough.mp4",
+    durationSeconds: 77.83,
+    resolution: [1920, 1080],
+    fps: 30,
+    decode: "passed",
+    bytes: 2 * 1024 * 1024,
+    audio: null,
+    stepsPassed: 11,
+    assertionsPassed: 4,
+    visual: {
+      summary: { scenes: 11 },
+      warnings: [],
+      notes: [],
+      report: "visual-report.json",
+    },
+    ...overrides,
+  };
+}
+
+// Silent output explicitly reports no audio track from backend evidence.
+assert(
+  outputAudioFactText(null) === "No audio track",
+  "null audio shows no audio track",
+);
+const silentFacts = outputFactRows(output());
+assert(
+  silentFacts.some(
+    (fact) => fact.label === "Audio" && fact.value === "No audio track",
+  ),
+  "silent output facts include explicit no-audio status",
+);
+
+// Audio-enabled output shows the actual codec and decode status.
+assert(
+  outputAudioFactText({ codec: "aac", decode: "passed" }) ===
+    "aac · decode passed",
+  "audio status includes codec and decode",
+);
+const audioFacts = outputFactRows(
+  output({ audio: { codec: "aac", decode: "passed" } }),
+);
+assert(
+  audioFacts.some(
+    (fact) =>
+      fact.label === "Audio" &&
+      fact.value === "aac · decode passed" &&
+      fact.muted !== true,
+  ),
+  "audio output facts include codec and decode",
+);
+
+// Existing OutputFacts remain intact and optional counts stay conditional.
+const fullFacts = outputFactRows(output());
+assert(
+  fullFacts
+    .map((fact) => `${fact.label}=${fact.value}`)
+    .join("|") ===
+    "Duration=1:17|Resolution=1920×1080|Frame rate=30 fps|File size=2.0 MB|Audio=No audio track|Steps passed=11|Assertions passed=4",
+  "existing output facts are preserved",
+);
+const minimalFacts = outputFactRows(
+  output({ stepsPassed: null, assertionsPassed: null }),
+);
+assert(
+  minimalFacts.every(
+    (fact) =>
+      fact.label !== "Steps passed" && fact.label !== "Assertions passed",
+  ),
+  "null step and assertion counts are omitted",
+);
+
+// Warnings and notes are separated, deduplicated and never invented.
+const notices = outputNoticeLists(
+  output({
+    visual: {
+      summary: null,
+      warnings: ["Narration audio not found", "Narration audio not found"],
+      notes: ["Background music looped", "Narration audio not found"],
+      report: "visual-report.json",
+    },
+  }).visual,
+);
+assert(
+  notices.warnings.join("|") === "Narration audio not found",
+  "warnings are displayed once",
+);
+assert(
+  notices.notes.join("|") === "Background music looped",
+  "notes are displayed and duplicate warnings are not repeated",
+);
+const onlyNotes = outputNoticeLists(
+  output({
+    visual: {
+      summary: null,
+      warnings: [],
+      notes: ["One informational note"],
+      report: "visual-report.json",
+    },
+  }).visual,
+);
+assert(
+  onlyNotes.warnings.length === 0 &&
+    onlyNotes.notes.join("|") === "One informational note",
+  "notes can be displayed without warnings",
+);
+const onlyWarnings = outputNoticeLists(
+  output({
+    visual: {
+      summary: null,
+      warnings: ["One warning"],
+      notes: [],
+      report: "visual-report.json",
+    },
+  }).visual,
+);
+assert(
+  onlyWarnings.warnings.join("|") === "One warning" &&
+    onlyWarnings.notes.length === 0,
+  "warnings can be displayed without notes",
+);
+for (const emptyVisual of [
+  null,
+  {
+    summary: null,
+    warnings: [],
+    notes: [],
+    report: "visual-report.json",
+  },
+]) {
+  const empty = outputNoticeLists(emptyVisual);
+  assert(
+    empty.warnings.length === 0 && empty.notes.length === 0,
+    "empty or absent visual warnings and notes create no items",
+  );
+}
 
 console.log("export presentation checks passed");

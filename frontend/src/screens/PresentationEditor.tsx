@@ -145,6 +145,7 @@ type SaveFailureKind =
   | "invalid_project"
   | "invalid_request"
   | "no_project"
+  | "partial_success"
   | "other";
 
 interface SaveFailure {
@@ -286,6 +287,7 @@ export function PresentationEditor({
     [draft],
   );
   const staleDocument = saveFailure?.kind === "stale_document";
+  const partialSuccess = saveFailure?.kind === "partial_success";
 
   const applyDocument = useCallback((nextDocument: WorkflowDocument | null) => {
     if (!nextDocument) {
@@ -463,6 +465,8 @@ export function PresentationEditor({
     setSaving(true);
     setSaveFailure(null);
     setBackendIssues([]);
+    let saved: WorkflowDocument = doc;
+    let brandingSucceeded = false;
     try {
       const { patch } = serializeDraft(doc.source, draft, baseline);
       const sidecar = brandingIsSidecar(doc.source);
@@ -477,7 +481,6 @@ export function PresentationEditor({
       const selectedPosition = draft.scenes.findIndex(
         (scene) => scene.key === selectedKey,
       );
-      let saved = doc;
       if (sidecar && Object.keys(brandingPatch).length > 0) {
         const brandingResult = await api.updateBranding(
           brandingPatch,
@@ -485,6 +488,7 @@ export function PresentationEditor({
           doc.brandingSource?.sha256 ?? undefined,
         );
         saved = brandingResult.document;
+        brandingSucceeded = true;
       }
       if (Object.keys(patch).length > 0) {
         const result = await api.updateDocument(patch, saved.sha256);
@@ -503,9 +507,23 @@ export function PresentationEditor({
       setSelectedKey(next.scenes[nextIndex]?.key ?? 1);
       onSaved?.();
     } catch (error) {
-      const { failure, issues: serverIssues } = classifySaveError(error);
-      setSaveFailure(failure);
-      setBackendIssues(serverIssues);
+      // If the sidecar write succeeded but the document write failed, reconcile
+      // the editor document with the persisted sidecar so the user can retry the
+      // remaining document save without a stale-token error. The document draft
+      // edits are preserved; only the branding baseline is reconciled.
+      if (brandingSucceeded && saved !== doc) {
+        setDoc(saved);
+        setSaveFailure({
+          kind: "partial_success",
+          message:
+            "Branding was saved, but the presentation document could not be " +
+            "written. Your document edits are still pending; save again to complete.",
+        });
+      } else {
+        const { failure, issues: serverIssues } = classifySaveError(error);
+        setSaveFailure(failure);
+        setBackendIssues(serverIssues);
+      }
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -748,6 +766,12 @@ export function PresentationEditor({
                     is still intact.
                   </span>
                 )}
+              </>
+            ) : partialSuccess ? (
+              <>
+                <strong>Branding was saved, but document changes could not be written.</strong>
+                <span>{saveFailure.message}</span>
+                <span>Your draft is intact.</span>
               </>
             ) : (
               <>

@@ -100,14 +100,11 @@ export function VerificationEditor({
     setLoading(true);
     setLoadError(null);
     try {
-      const [result, jobs] = await Promise.all([api.verification(), api.jobs()]);
+      const result = await api.verification();
       setLatest(result.verification);
-      const active = jobs.jobs.find(
-        (job) =>
-          job.kind === "verification" &&
-          (job.state === "pending" || job.state === "running"),
-      );
+      const active = result.verification.activeJob;
       if (active) setRunningJob(active);
+      else setRunningJob(null);
     } catch (error) {
       setLoadError(errorMessage(error));
     } finally {
@@ -115,10 +112,12 @@ export function VerificationEditor({
     }
   }, []);
 
+  // Re-fetch verification state whenever the project changes so the active
+  // job is never attributed to a different project after a project switch.
   useEffect(() => {
     void load();
     return stopPolling;
-  }, [load, stopPolling]);
+  }, [load, stopPolling, projectName]);
 
   // Poll the tracked job until the engine run reaches a terminal state.
   useEffect(() => {
@@ -164,7 +163,7 @@ export function VerificationEditor({
     } catch (error) {
       setRunError(
         error instanceof ApiError && error.code === "verification_already_running"
-          ? "A verification run is already in progress for this project."
+          ? "A verification run is already in progress. Wait for it to finish before starting another."
           : errorMessage(error),
       );
     }

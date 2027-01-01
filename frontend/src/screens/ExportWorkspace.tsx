@@ -14,9 +14,10 @@ import {
   captureStepText,
   evaluatePreflight,
   formatBytes,
-  formatDuration,
   isKeyframeArtifact,
   openFolderErrorMessage,
+  outputFactRows,
+  outputNoticeLists,
   preflightCheckTone,
   renderActionState,
   renderStartErrorMessage,
@@ -630,40 +631,62 @@ function ResultView({
 
 function OutputFacts({ run }: { run: RenderRun }) {
   const output = run.output!;
-  const [width, height] = output.resolution;
+  const notices = outputNoticeLists(output.visual);
+  const facts = outputFactRows(output);
   return (
-    <dl className="verif-overview-facts export-facts">
-      <div className="verif-fact">
-        <dt>Duration</dt>
-        <dd>{formatDuration(output.durationSeconds)}</dd>
-      </div>
-      <div className="verif-fact">
-        <dt>Resolution</dt>
-        <dd>
-          {width}×{height}
-        </dd>
-      </div>
-      <div className="verif-fact">
-        <dt>Frame rate</dt>
-        <dd>{output.fps} fps</dd>
-      </div>
-      <div className="verif-fact">
-        <dt>File size</dt>
-        <dd>{formatBytes(output.bytes)}</dd>
-      </div>
-      {output.stepsPassed !== null && (
-        <div className="verif-fact">
-          <dt>Steps passed</dt>
-          <dd>{output.stepsPassed}</dd>
+    <>
+      <dl className="verif-overview-facts export-facts">
+        {facts.map((fact) => (
+          <div
+            key={fact.label}
+            className={`verif-fact${fact.audio ? " export-fact-audio" : ""}${
+              fact.muted ? " export-fact-muted" : ""
+            }`}
+          >
+            <dt>{fact.label}</dt>
+            <dd>{fact.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {(notices.warnings.length > 0 || notices.notes.length > 0) && (
+        <div className="export-notices">
+          {notices.warnings.length > 0 && (
+            <section
+              className="export-notice-group"
+              aria-label="Render warnings"
+            >
+              <h3 className="export-notice-title">Warnings</h3>
+              <ul className="export-notice-list">
+                {notices.warnings.map((warning) => (
+                  <li
+                    key={warning}
+                    className="export-notice-item export-notice-warning"
+                  >
+                    <Icon name="alert" size={14} />
+                    <span>{warning}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {notices.notes.length > 0 && (
+            <section className="export-notice-group" aria-label="Render notes">
+              <h3 className="export-notice-title">Notes</h3>
+              <ul className="export-notice-list">
+                {notices.notes.map((note) => (
+                  <li
+                    key={note}
+                    className="export-notice-item export-notice-note"
+                  >
+                    <span>{note}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
       )}
-      {output.assertionsPassed !== null && (
-        <div className="verif-fact">
-          <dt>Assertions passed</dt>
-          <dd>{output.assertionsPassed}</dd>
-        </div>
-      )}
-    </dl>
+    </>
   );
 }
 
