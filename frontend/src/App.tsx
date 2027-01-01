@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage } from "./api";
+import { DialogRequestGate, resolveDialogOutcome } from "./dialogRequest";
 import type { AppInfo, ProjectDetail, RecentProject } from "./types";
 import { Dashboard } from "./screens/Dashboard";
 import { CreateProject } from "./screens/CreateProject";
@@ -15,7 +16,9 @@ export default function App() {
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [recent, setRecent] = useState<RecentProject[]>([]);
   const [busy, setBusy] = useState(false);
+  const [pickingProject, setPickingProject] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const pickProjectGate = useRef(new DialogRequestGate()).current;
   const [bootError, setBootError] = useState<string | null>(null);
   const [sectionId, setSectionId] = useState<SectionId>("overview");
   const [workflowDirty, setWorkflowDirty] = useState(false);
@@ -71,16 +74,64 @@ export default function App() {
     setView("workspace");
   }, []);
 
-  // Refresh the shared project detail after a confirmed workflow save so the
-  // Overview and workspace header never show pre-save workflow data.
+  const showMissingProject = useCallback((path: string) => {
+    pendingNavigation.current = null;
+    setLeaveConfirmOpen(false);
+    setProject(null);
+    setWorkflowDirty(false);
+    setPresentationDirty(false);
+    setView("dashboard");
+    setActionError(`The active project file is missing. Vouchreel closed the project. ${path}`);
+    void loadRecent();
+  }, [loadRecent]);
+
+  // Recheck on return and navigation, without polling or resetting editor drafts.
+  useEffect(() => {
+    if (!project) return;
+    let disposed = false;
+    const check = async () => {
+      if (document.hidden) return;
+      try {
+        const result = await api.current();
+        if (!disposed && result.missingPath === project.path) {
+          showMissingProject(result.missingPath);
+        }
+      } catch {
+        // A service interruption does not establish that the file is gone.
+      }
+    };
+    void check();
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [project, view, sectionId, showMissingProject]);
+
   const refreshCurrentProject = useCallback(async () => {
     try {
       const result = await api.current();
       if (result.project) setProject(result.project);
+      else if (result.missingPath) showMissingProject(result.missingPath);
     } catch {
       /* best effort: the saved workflow document remains authoritative */
     }
-  }, []);
+  }, [showMissingProject]);
+
+  const removeRecent = async (path: string) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      const data = await api.removeRecent(path);
+      setRecent(data.projects);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const navigateSection = useCallback(
     (next: SectionId, onEnter?: () => void) => {
@@ -117,13 +168,15 @@ export default function App() {
       setRecent(recentData.projects);
       if (current.project) {
         openWorkspace(current.project);
+      } else if (current.missingPath) {
+        showMissingProject(current.missingPath);
       } else {
         setView("dashboard");
       }
     } catch (error) {
       setBootError(errorMessage(error));
     }
-  }, [openWorkspace]);
+  }, [openWorkspace, showMissingProject]);
 
   useEffect(() => {
     void bootstrap();
@@ -148,14 +201,23 @@ export default function App() {
   );
 
   const pickProject = useCallback(async () => {
+    if (!pickProjectGate.begin()) return;
     setActionError(null);
+    setPickingProject(true);
     try {
-      const result = await api.chooseProject();
-      if (result.path) await openPath(result.path);
+      const picked = resolveDialogOutcome(await api.chooseProject());
+      if (picked.kind === "selected") {
+        await openPath(picked.path);
+      } else if (picked.kind === "failed") {
+        setActionError(picked.message);
+      }
     } catch (error) {
       setActionError(errorMessage(error));
+    } finally {
+      pickProjectGate.end();
+      setPickingProject(false);
     }
-  }, [openPath]);
+  }, [openPath, pickProjectGate]);
 
   const handleCreated = useCallback(
     (created: ProjectDetail) => {
@@ -274,9 +336,16 @@ export default function App() {
 
         <div className="sidebar-footer">
           {!project && (
-            <button className="btn btn-ghost btn-block" onClick={() => void pickProject()} disabled={busy} title="Open project">
+            <button
+              className="btn btn-ghost btn-block"
+              onClick={() => void pickProject()}
+              disabled={busy || pickingProject}
+              title="Open project"
+            >
               <Icon name="folder" size={16} />
-              <span className="nav-item-label">Open project</span>
+              <span className="nav-item-label">
+                {pickingProject ? "Opening..." : "Open project"}
+              </span>
             </button>
           )}
           {project && (
@@ -354,10 +423,12 @@ export default function App() {
         setActionError(null);
         setView("create");
       }}
+      onRemoveRecent={removeRecent}
       onOpenPath={openPath}
       onPickProject={pickProject}
-      onRefreshRecent={() => void loadRecent()}
-      busy={busy}
+      onRefreshRecent={() => { void loadRecent(); void refreshCurrentProject(); }}
+      busy={busy || pickingProject}
+      pickingProject={pickingProject}
       actionError={actionError}
       onDismissError={() => setActionError(null)}
     />,

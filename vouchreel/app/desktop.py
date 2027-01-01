@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import sys
 
+from .dialogs import WinFormsUiDispatcher
 from .runtime import Application
+
+FONT_FILE_TYPES = (
+    "TrueType and OpenType font (*.ttf;*.otf)",
+    "TrueType font (*.ttf)",
+    "OpenType font (*.otf)",
+)
 
 
 def run_desktop(*, debug: bool = False) -> int:
@@ -37,14 +44,14 @@ def run_desktop(*, debug: bool = False) -> int:
             text_select=True,
         )
 
+        # pywebview/WinForms file dialogs must run on the window's UI thread;
+        # marshal requests from the local API's HTTP worker threads via
+        # Control.Invoke. Failures propagate to FileDialogService, which maps
+        # them to an explicit failed outcome instead of a cancellation.
+        dispatcher = WinFormsUiDispatcher(lambda: getattr(window, "native", None))
+
         def choose(dialog_type, file_types=()):
-            try:
-                result = window.create_file_dialog(dialog_type, file_types=file_types)
-            except Exception:
-                return None
-            if not result:
-                return None
-            return result[0]
+            return window.create_file_dialog(dialog_type, file_types=file_types)
 
         application.configure_dialogs(
             folder=lambda: choose(webview.FOLDER_DIALOG),
@@ -55,14 +62,8 @@ def run_desktop(*, debug: bool = False) -> int:
                     "All files (*.*)",
                 ),
             ),
-            font=lambda: choose(
-                webview.OPEN_DIALOG,
-                (
-                    "TrueType / OpenType font (*.ttf;*.otf)",
-                    "TrueType font (*.ttf)",
-                    "OpenType font (*.otf)",
-                ),
-            ),
+            font=lambda: choose(webview.OPEN_DIALOG, FONT_FILE_TYPES),
+            dispatcher=dispatcher,
         )
 
         def on_closed():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import shutil
 import socket
 from pathlib import Path
 
@@ -129,6 +130,45 @@ def test_host_header_is_validated(app):
     assert "200" in response.splitlines()[0]
 
 
+def test_selected_external_folder_reaches_create_unchanged(app, tmp_path, monkeypatch):
+    installation = tmp_path / "installation"
+    installation.mkdir()
+    monkeypatch.chdir(installation)
+    parent = tmp_path / "External projects"
+    parent.mkdir()
+    app.configure_dialogs(folder=lambda: (str(parent),))
+    status, _, picked = request(app, "POST", "/api/dialogs/folder", body={})
+    assert status == 200 and picked["path"] == str(parent)
+    body = {"name": "Client Demo", "parent": picked["path"]}
+    status, _, preview = request(app, "POST", "/api/projects/preview", body=body)
+    assert status == 200 and preview["ok"]
+    status, _, result = request(app, "POST", "/api/projects/create", body=body)
+    assert status == 200
+    workflow = parent.resolve() / "Client Demo" / "workflow.yaml"
+    assert Path(preview["destination"]) == workflow.parent
+    assert Path(result["project"]["path"]) == workflow
+    assert workflow.is_file() and not list(installation.iterdir())
+
+
+def test_create_reports_denied_parent_without_registering_project(app, tmp_path, monkeypatch):
+    body = {"name": "Blocked", "parent": str(tmp_path)}
+    destination = tmp_path / "Blocked"
+    original = Path.mkdir
+
+    def denied(path, *args, **kwargs):
+        if path == destination.resolve():
+            raise PermissionError("private OS message")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", denied)
+    status, _, result = request(app, "POST", "/api/projects/create", body=body)
+    assert status == 403 and result["error"]["code"] == "project_access_denied"
+    assert "write access" in result["error"]["message"]
+    assert "private OS message" not in result["error"]["message"]
+    assert not destination.exists()
+    assert app.projects.current() is None and app.projects.recent() == []
+
+
 def test_project_endpoints_lifecycle(app, tmp_path):
     parent = tmp_path / "Projects"
     parent.mkdir()
@@ -210,6 +250,50 @@ def test_jobs_endpoints_require_auth_and_report_empty_registry(app):
     assert payload == {"jobs": []}
 
 
+@pytest.mark.parametrize("kind", ["folder", "project", "font"])
+@pytest.mark.parametrize("headers", [{}, {"Content-Type": "text/plain"}])
+def test_dialog_requires_json(app, kind, headers):
+    status, _, payload = request(app, "POST", f"/api/dialogs/{kind}", headers=headers, raw=b"{}")
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_content_type"
+
+
+@pytest.mark.parametrize("delete_folder", [False, True])
+def test_current_after_external_deletion(app, tmp_path, delete_folder):
+    other = app.projects.create_project("Other", tmp_path)
+    active = app.projects.create_project("Active", tmp_path)
+    if delete_folder:
+        shutil.rmtree(active["directory"])
+    else:
+        Path(active["path"]).unlink()
+
+    for _ in range(2):  # Return to the window, then reload the frontend.
+        status, _, data = request(app, "GET", "/api/projects/current")
+        assert status == 200 and data == {"project": None, "missingPath": active["path"]}
+    assert not app.projects.has_project
+    assert request(app, "GET", "/api/projects/document")[2] == {"document": None}
+    assert [entry["exists"] for entry in app.projects.recent()] == [False, True]
+    status, _, opened = request(app, "POST", "/api/projects/open", body={"path": other["path"]})
+    assert status == 200
+    assert request(app, "GET", "/api/projects/current")[2] == opened
+
+
+def test_remove_recent_keeps_files_and_active_session(app, tmp_path):
+    missing = app.projects.create_project("Missing", tmp_path)
+    Path(missing["path"]).unlink()
+    active = app.projects.create_project("Available", tmp_path)
+    original = Path(active["path"]).read_bytes()
+    for entry, count in [(missing, 1), (active, 0)]:
+        status, _, result = request(
+            app, "POST", "/api/projects/recent/remove", body={"path": entry["path"]}
+        )
+        assert status == 200 and len(result["projects"]) == count
+    assert Path(active["path"]).read_bytes() == original
+    assert app.projects.current_detail() == active
+    app.projects.update_branding({"name": "New brand"})
+    assert app.projects.recent() == []
+
+
 def test_dialog_endpoints_use_injected_callbacks(app):
     app.configure_dialogs(
         folder=lambda: "C:/chosen",
@@ -217,11 +301,37 @@ def test_dialog_endpoints_use_injected_callbacks(app):
         font=lambda: "C:/chosen/font.ttf",
     )
     status, _, payload = request(app, "POST", "/api/dialogs/folder", body={})
-    assert status == 200 and payload == {"path": "C:/chosen"}
+    assert status == 200 and payload == {"outcome": "selected", "path": "C:/chosen"}
     status, _, payload = request(app, "POST", "/api/dialogs/project", body={})
-    assert status == 200 and payload == {"path": "C:/chosen/workflow.yaml"}
+    assert status == 200 and payload == {
+        "outcome": "selected",
+        "path": "C:/chosen/workflow.yaml",
+    }
     status, _, payload = request(app, "POST", "/api/dialogs/font", body={})
-    assert status == 200 and payload == {"path": "C:/chosen/font.ttf"}
+    assert status == 200 and payload == {
+        "outcome": "selected",
+        "path": "C:/chosen/font.ttf",
+    }
+
+
+def test_dialog_endpoints_report_cancelled_and_failed_outcomes(app):
+    def broken():
+        raise RuntimeError("secret C:/Users/private/workflow.yaml exploded")
+
+    app.configure_dialogs(folder=lambda: None, project=broken, font=lambda: "")
+    status, _, payload = request(app, "POST", "/api/dialogs/folder", body={})
+    assert status == 200 and payload == {"outcome": "cancelled"}
+    status, _, payload = request(app, "POST", "/api/dialogs/font", body={})
+    assert status == 200 and payload == {"outcome": "cancelled"}
+    status, _, payload = request(app, "POST", "/api/dialogs/project", body={})
+    assert status == 200
+    assert payload["outcome"] == "failed"
+    assert payload["code"] == "dialog_failed"
+    assert payload["message"]
+    dump = json.dumps(payload)
+    assert "secret" not in dump
+    assert "C:/Users/private" not in dump
+    assert "Traceback" not in dump
 
 
 def test_font_upload_endpoint_requires_open_project(app):
@@ -253,8 +363,11 @@ def test_font_upload_endpoint_copies_and_saves_relative_reference(app, tmp_path)
     document = payload["document"]
     project_dir = Path(document["directory"])
 
+    app.configure_dialogs(font=lambda: str(source))
+    status, _, picked = request(app, "POST", "/api/dialogs/font", body={})
+    assert status == 200 and picked == {"outcome": "selected", "path": str(source)}
     status, _, payload = request(
-        app, "POST", "/api/projects/branding/font", body={"path": str(source)}
+        app, "POST", "/api/projects/branding/font", body={"path": picked["path"]}
     )
     assert status == 200
     stored = payload["font"]

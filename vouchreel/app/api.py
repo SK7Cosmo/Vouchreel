@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import hmac
 import json
+import re
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -50,6 +51,64 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
 }
+_RANGE_PATTERN = re.compile(r"^bytes=([0-9]*)-([0-9]*)$", re.IGNORECASE)
+_RANGE_MAX_DIGITS = 20
+_ARTIFACT_CHUNK_SIZE = 64 * 1024
+
+
+def _parse_artifact_path(path: str) -> tuple[str, str] | None:
+    """Return ``(run_id, artifact_key)`` for the typed artifact route."""
+    parts = path.split("/")
+    if (
+        len(parts) != 8
+        or parts[1:5] != ["api", "projects", "render", "runs"]
+        or parts[6] != "artifacts"
+    ):
+        return None
+    return unquote(parts[5]), unquote(parts[7])
+
+
+def _range_number(text: str) -> int | None:
+    """Parse a bounded non-negative decimal range component.
+
+    ``None`` means invalid or too large to convert safely; callers decide
+    whether that is unsatisfiable (start) or should saturate (end/suffix).
+    """
+    if not text or len(text) > _RANGE_MAX_DIGITS:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _parse_byte_range(header: str, size: int) -> tuple[int, int] | None:
+    """Parse a single ``bytes=start-end`` range, or return ``None``."""
+    match = _RANGE_PATTERN.fullmatch(header.strip())
+    if match is None or size <= 0:
+        return None
+    start_text, end_text = match.groups()
+    if not start_text and not end_text:
+        return None
+    if not start_text:
+        suffix = _range_number(end_text)
+        if suffix is None:
+            return 0, size - 1
+        if suffix <= 0:
+            return None
+        start = max(0, size - suffix)
+        return start, size - 1
+    start = _range_number(start_text)
+    if start is None or start >= size:
+        return None
+    if not end_text:
+        return start, size - 1
+    end = _range_number(end_text)
+    if end is None:
+        return start, size - 1
+    if end < start:
+        return None
+    return start, min(end, size - 1)
 
 
 class _LocalHTTPServer(ThreadingHTTPServer):
@@ -75,6 +134,9 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         self._dispatch("GET")
 
+    def do_HEAD(self):  # noqa: N802
+        self._dispatch("HEAD")
+
     def do_POST(self):  # noqa: N802
         self._dispatch("POST")
 
@@ -98,16 +160,28 @@ class _Handler(BaseHTTPRequestHandler):
             path = urlsplit(self.path).path
             if path.startswith("/api/"):
                 self._require_token()
+                artifact = _parse_artifact_path(path)
+                if artifact is not None:
+                    if method not in {"GET", "HEAD"}:
+                        raise AppError(
+                            "method not allowed",
+                            code="method_not_allowed",
+                            status=405,
+                        )
+                    self._serve_artifact(
+                        method, artifact[0], artifact[1], origin
+                    )
+                    return
                 payload = self._read_json() if method in {"POST", "PUT"} else {}
                 result = self._route_api(method, path, payload)
-                self._send_json(200, result, origin)
+                self._send_json(200, result, origin, head_only=(method == "HEAD"))
                 return
             if method == "GET":
                 self._serve_static(path)
                 return
             self._send_error_json(405, AppError("method not allowed", code="method_not_allowed", status=405))
         except AppError as error:
-            self._send_error_json(error.status, error)
+            self._send_error_json(error.status, error, head_only=(method == "HEAD"))
         except Exception as error:  # pragma: no cover - defensive boundary
             # Log only the exception type, never messages that may include data.
             print(f"[vouchreel] internal API error: {type(error).__name__}", flush=True)
@@ -118,6 +192,7 @@ class _Handler(BaseHTTPRequestHandler):
                     code="internal_error",
                     status=500,
                 ),
+                head_only=(method == "HEAD"),
             )
 
     # ------------------------------------------------------------------
@@ -169,7 +244,10 @@ class _Handler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/api/projects/recent":
             return {"projects": app.projects.recent()}
         if method == "GET" and path == "/api/projects/current":
-            return {"project": app.projects.current_detail()}
+            return app.projects.current_status()
+        if method == "POST" and path == "/api/projects/recent/remove":
+            app.projects.forget_recent(self._text(payload, "path"))
+            return {"projects": app.projects.recent()}
         if method == "GET" and path == "/api/projects/document":
             return {"document": app.projects.current_document()}
         if method == "POST" and path == "/api/projects/update":
@@ -205,6 +283,14 @@ class _Handler(BaseHTTPRequestHandler):
             return {"verification": app.verification.latest()}
         if method == "POST" and path == "/api/projects/verification/run":
             return {"job": app.verification.start_run()}
+        if method == "GET" and path == "/api/projects/render":
+            return {"render": app.render.latest()}
+        if method == "POST" and path == "/api/projects/render/run":
+            return app.render.start_run()
+        if method == "GET" and path == "/api/projects/render/preflight":
+            return {"preflight": app.render.preflight()}
+        if method == "POST" and path == "/api/projects/render/open-folder":
+            return app.render.open_folder(self._text(payload, "runId"))
         if method == "POST" and path == "/api/projects/branding/font":
             return {
                 "font": app.projects.store_font_file(self._text(payload, "path"))
@@ -226,11 +312,11 @@ class _Handler(BaseHTTPRequestHandler):
             return {"project": None}
 
         if method == "POST" and path == "/api/dialogs/folder":
-            return {"path": app.choose_folder()}
+            return app.choose_folder().to_dict()
         if method == "POST" and path == "/api/dialogs/project":
-            return {"path": app.choose_project_file()}
+            return app.choose_project_file().to_dict()
         if method == "POST" and path == "/api/dialogs/font":
-            return {"path": app.choose_font_file()}
+            return app.choose_font_file().to_dict()
 
         raise NotFoundError(f"unknown endpoint: {path}", code="endpoint_not_found")
 
@@ -274,8 +360,8 @@ class _Handler(BaseHTTPRequestHandler):
             return {}
         return {
             "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-            "Access-Control-Allow-Headers": "Authorization, Content-Type",
+            "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization, Content-Type, Range",
             "Access-Control-Max-Age": "600",
             "Vary": "Origin",
         }
@@ -288,7 +374,15 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def _send_json(self, status: int, payload: dict, origin: str | None = None) -> None:
+    def _send_json(
+        self,
+        status: int,
+        payload: dict,
+        origin: str | None = None,
+        *,
+        extra_headers: dict[str, str] | None = None,
+        head_only: bool = False,
+    ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -296,14 +390,101 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         for key, value in {**SECURITY_HEADERS, **self._cors_headers(origin)}.items():
             self.send_header(key, value)
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
-        self.wfile.write(body)
+        if not head_only:
+            self.wfile.write(body)
 
-    def _send_error_json(self, status: int, error: AppError) -> None:
+    def _send_error_json(
+        self,
+        status: int,
+        error: AppError,
+        *,
+        extra_headers: dict[str, str] | None = None,
+        head_only: bool = False,
+    ) -> None:
         try:
-            self._send_json(status, {"error": error.to_dict()})
+            self._send_json(
+                status,
+                {"error": error.to_dict()},
+                extra_headers=extra_headers,
+                head_only=head_only,
+            )
         except Exception:  # pragma: no cover - connection may be gone
             pass
+
+    # ------------------------------------------------------------------
+    # Typed render artifact streaming
+    # ------------------------------------------------------------------
+
+    def _serve_artifact(
+        self, method: str, run_id: str, key: str, origin: str | None
+    ) -> None:
+        descriptor = self.server.application.render.artifact(run_id, key)
+        size = descriptor.bytes
+        range_header = self.headers.get("Range")
+        if range_header is None:
+            start, end = 0, size - 1
+            status = 200
+            partial = False
+        else:
+            parsed = _parse_byte_range(range_header, size)
+            if parsed is None:
+                self._send_error_json(
+                    416,
+                    AppError(
+                        "requested byte range is not satisfiable",
+                        code="range_not_satisfiable",
+                        status=416,
+                    ),
+                    extra_headers={"Content-Range": f"bytes */{size}"},
+                    head_only=(method == "HEAD"),
+                )
+                return
+            start, end = parsed
+            status = 206
+            partial = True
+        length = max(0, end - start + 1)
+        try:
+            stream = descriptor.path.open("rb")
+        except OSError as error:
+            raise NotFoundError(
+                "the requested render artifact was not found",
+                code="render_artifact_not_found",
+            ) from error
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", descriptor.media_type)
+            self.send_header("Content-Length", str(length))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header(
+                "Content-Disposition",
+                f'inline; filename="{descriptor.filename}"',
+            )
+            if partial:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            for header, value in {
+                **SECURITY_HEADERS,
+                **self._cors_headers(origin),
+            }.items():
+                self.send_header(header, value)
+            self.end_headers()
+            if method == "HEAD" or length == 0:
+                return
+            stream.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = stream.read(min(_ARTIFACT_CHUNK_SIZE, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionError):
+            return
+        finally:
+            stream.close()
 
     # ------------------------------------------------------------------
     # Static frontend serving

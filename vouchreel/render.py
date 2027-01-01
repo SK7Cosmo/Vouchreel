@@ -39,16 +39,16 @@ from .interfaces import CaptureResult
 
 
 WIDTH, HEIGHT = 1920, 1080
-BODY_TOP = 12
-BODY_MAX_WIDTH = 1680
-BODY_MAX_HEIGHT = 900
-CAPTION_WIDTH = 1560
-CAPTION_SIZE = 32
-CAPTION_MIN_SIZE = 21
+BODY_TOP = 8
+BODY_MAX_WIDTH = 1776
+BODY_MAX_HEIGHT = 950
+CAPTION_WIDTH = 1640
+CAPTION_SIZE = 36
+CAPTION_MIN_SIZE = 23
 CHAPTER_SIZE = 24
 CHAPTER_MIN_SIZE = 17
-CAPTION_BOTTOM = 26
-CHAPTER_GAP = 8
+CAPTION_BOTTOM = 16
+CHAPTER_GAP = 4
 LINE_HEIGHT = 1.2
 ANNOTATION_SIZE = 28
 ANNOTATION_MIN_SIZE = 16
@@ -790,8 +790,34 @@ def mux_audio(plan: AudioPlan, video: Path, duration: float) -> None:
 
 
 class FFmpegRenderer:
+    """Compose and encode a walkthrough.
+
+    ``on_stage`` is an optional callback receiving truthful stage names:
+    ``"compose"`` when composition begins and ``"encode"`` immediately before
+    the first FFmpeg encoding operation. Callers that omit it keep the
+    previous behaviour.
+    """
+
+    def __init__(self, on_stage=None):
+        self._on_stage = on_stage
+
+    def _emit_stage(self, stage: str) -> None:
+        callback = self._on_stage
+        if callback is not None:
+            callback(stage)
+
     def render(self, project: Project, capture: CaptureResult, directory: Path) -> Path:
         directory = directory.resolve()
+        self._emit_stage("compose")
+        encode_started = False
+
+        def emit_encode() -> None:
+            nonlocal encode_started
+            if encode_started:
+                return
+            encode_started = True
+            self._emit_stage("encode")
+
         raw = scenes_from(capture)
         scenes = hold_scenes(raw, capture.duration)
         style = project.visuals.transition_style
@@ -868,6 +894,7 @@ class FFmpegRenderer:
             card_vf = card_filter(card, color, transition, style)
             if card_vf is not None:
                 arguments += ["-vf", card_vf]
+            emit_encode()
             run_ffmpeg(directory, [*arguments, *ENCODE, f"{name}.mp4"])
         info = layout(project)
         visual = diagnose(project, raw, capture, plans, cards,
@@ -939,6 +966,7 @@ class FFmpegRenderer:
         z, x, y = zoom_expressions(project, scenes)
         filters = body_filter_chain(
             project, info, z, x, y, fade_start, body_end, color)
+        emit_encode()
         run_ffmpeg(directory, ["-i", str(capture.footage.resolve()), "-filter_threads", "4",
             "-vf", filters, "-t", f"{body_end:.3f}", *ENCODE, "body.mp4"])
         (directory / "segments.txt").write_text("file 'opening.mp4'\nfile 'body.mp4'\nfile 'closing.mp4'\n")

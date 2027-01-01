@@ -1,9 +1,9 @@
 # Vouchreel GUI Final Acceptance Checklist
 
 **Document status:** Master QA execution plan — not yet executed  
-**Version:** 1.0 (covers GUI-01 through GUI-07, including provisional planned sections)  
-**Date:** 2026-12-31  
-**Scope:** Vouchreel desktop GUI — application shell, Workflow Editor, Presentation Editor, Verification Editor, and the planned Render / Export, Narration Studio and Recording Studio workspaces.
+**Version:** 1.1 (GUI-01–05 reconciled against implementation; GUI-06–07 remain planned)  
+**Date:** 2027-01-01  
+**Scope:** Vouchreel desktop GUI — application shell, Workflow Editor, Presentation Editor, Verification Editor, implemented Render & Export Studio (Export Workspace), planned Narration Studio and Recording Studio workspaces, and the shared dialog/file foundation.
 
 **Companion references**
 
@@ -11,6 +11,9 @@
 - `docs/milestones/GUI-02.5_INTEGRATION_ACCEPTANCE_REPORT.md`
 - `docs/milestones/GUI-03_Presentation_Editor_IMPLEMENTATION_REPORT.md`
 - `docs/milestones/GUI-02_WORKSPACE_ARCHITECTURE_RECONNAISSANCE.md` (§15 slice specifications)
+- `docs/CROSS_GUI_LIFECYCLE_AUDIT.md` (CD-01–03, L-01–L-14, R-01–R-14, QA-X recommendations)
+- `docs/milestones/GUI_FILE_FOLDER_INTERACTION_AUDIT.md` (file/dialog foundation and GFF inventory)
+- `docs/milestones/GUI05_RENDER_EXPORT_RECONNAISSANCE.md` (GUI-05 design and acceptance refinements)
 - `docs/architecture.md`, `docs/roadmap/IMPLEMENTATION_PLAN.md`
 - `docs/milestones/M2.6_RECORDING_DESIGN.md`, `M2.7_ARCHITECTURE_RECONNAISSANCE.md`, `M2.10_ASSISTED_NARRATION_RECONNAISSANCE.md`
 
@@ -22,12 +25,28 @@ This document is the consolidated, realistic acceptance checklist for the Vouchr
 
 Guiding principles:
 
-1. **Actual implementation first.** GUI-01 through GUI-04 cases describe behavior that exists in the codebase today. They must not invent capabilities that are absent (for example, rendered video previews, verification media viewers, or Workflow step add/delete/reorder).
-2. **Planned sections are explicitly provisional.** GUI-05, GUI-06 and GUI-07 are **not implemented**. Their sections are marked `PLANNED — TO BE REFINED AFTER IMPLEMENTATION`; acceptance areas are derived from architecture and design documents only.
+1. **Actual implementation first.** GUI-01 through GUI-05 cases describe behavior that exists in the codebase today. They must not invent capabilities that are absent (for example, rendered video previews inside the Presentation Editor, verification media viewers, or Workflow step add/delete/reorder). GUI-06 and GUI-07 remain planned.
+2. **Remaining planned sections are explicitly provisional.** GUI-06 (Narration Studio) and GUI-07 (Recording Studio) are **not implemented**. Their sections are marked `PLANNED — TO BE REFINED AFTER IMPLEMENTATION`; acceptance areas are derived from architecture and design documents only. GUI-05 is implemented and its section is refined against the actual Export Workspace.
 3. **No fabricated acceptance.** Every displayed number, status, preview or control must trace to a real engine field, report or artifact. Checks that verify honesty (e.g. "no fake preview") are first-class acceptance checks.
-4. **Evidence over assertion.** A case is not `Passed` until its evidence is recorded. This checklist starts with every case at `Planned`; earlier milestone test runs are references for existing coverage, not retroactive checklist execution.
-5. **Reuse existing automation.** Prefer referencing existing backend tests and frontend pure-logic check scripts over duplicating them. Missing automation is identified, not implemented in this document.
-6. **Realistic, meaningful checks.** Target roughly 50–60 end-to-end or risk-focused cases rather than exhaustive edge cases. This version contains **57 cases**.
+4. **Evidence over assertion.** A case is not `Passed` until its evidence is recorded. This checklist starts with every case at `Planned`; earlier milestone test runs, remediation tests and the Cross-GUI Lifecycle Audit reproductions are references for existing coverage, not retroactive checklist execution.
+5. **Reuse existing automation.** Prefer referencing existing backend tests and frontend pure-logic check scripts over duplicating them. Missing automation is identified, not implemented in this document. Pure TypeScript checks and fake-runner backend tests do not execute React UI, WebView2 or native Windows dialogs.
+6. **Realistic, meaningful checks.** Target roughly 55–65 end-to-end or risk-focused cases rather than exhaustive edge cases. This version contains **60 cases** (57 retained + 3 dedicated CD-01/02/03 cases).
+
+### 1.1 Current implementation snapshot (2027-01-01)
+
+| Area | Current status | Acceptance basis |
+|---|---|---|
+| GUI-01 Application shell, Dashboard, project lifecycle | Implemented (including dialog service follow-up) | §3 |
+| GUI-02 Workflow Editor | Implemented (existing-step editing only; no structural add/delete/reorder, L-05) | §4 |
+| GUI-03 Presentation Editor | Implemented (CSS branding preview only, no rendered frames, L-06) | §5 |
+| GUI-04 Verification Editor | Implemented with tests and UI; no dedicated milestone report (L-11); text-only evidence (L-02) | §6 |
+| GUI-05 Render & Export Studio | Implemented as **Export Workspace** (slices GUI-05.1–05.4 and later hardening); provisional status removed | §7 (refined) |
+| GUI-06 Narration Studio | Planned — not implemented; `narration` section disabled/Upcoming | §8 (provisional) |
+| GUI-07 Recording Studio | Planned — not implemented; `recording` section disabled/Upcoming | §9 (provisional) |
+| GUI file/dialog foundation (`GUI-File-01` / `GUI-File-02` reference) | Repository/milestone documents contain **no literal `GUI-File-01` or `GUI-File-02` records**. The milestone-recommended "GUI File/Dialog Foundation — Slice 1" (P1: typed dialog outcomes/single-flight/UI-thread dispatch + shared sidecar/font containment) is implemented in `vouchreel/app/dialogs.py` and `vouchreel/app/file_policy.py` (commit `72f2a52`, follow-up `05c1ac5`), with output-root containment hardening in render/verification tests. No separate milestone completion record exists under those IDs; packaged native-picker runtime verification remains outstanding (L-09, R-02). | §2.4 commands, §13, cross-GUI/UX cases |
+| CD-01 / CD-02 / CD-03 audit defects | Remediated in code/tests before this checklist revision (`f8e25a9`, `f8e0a23`, `ba6c8d1`); dedicated acceptance cases added. Remediation test/runtime evidence does not mark the new cases `Passed`. | GUI03-QA-10, GUI04-QA-09, GUI05-QA-06 |
+
+**Evidence rule for this snapshot:** "Implemented" means code, backend tests and/or pure TypeScript checks exist in the repository. It does not mean the case has been executed on a target build. React UI interaction, packaged WebView2 playback/open-folder/preflight, native pickers, real verification/render runs and desktop shutdown behavior remain runtime-unverified until recorded in an execution pass (see §12.4 and §13).
 
 ---
 
@@ -43,7 +62,7 @@ Multiple classifications are allowed per case.
 | `B` | `B. Manual` | Requires human inspection/execution (visual layout, copy honesty, native OS dialogs, real browser recording, packaged app behavior). |
 | `C` | `C. Integrated` | Requires an integrated walkthrough across real UI + API/engine state (often on the packaged app), verifying that parts work together. |
 
-For planned GUI-05–07 sections, classifications are **provisional** and must be confirmed after implementation.
+For planned GUI-06–07 sections, classifications are **provisional** and must be confirmed after implementation. GUI-05 classifications are finalized against the implemented Export Workspace; its automated checks cover backend/API behavior and pure TypeScript helpers, while rendered UI, real engine runs and packaged WebView2 behavior remain manual/integrated acceptance.
 
 ### 2.2 Status vocabulary
 
@@ -79,28 +98,33 @@ During execution, record the actual command/test node IDs, build/commit, date, e
 
 - **Primary acceptance environment:** packaged Windows desktop application (native file/folder/font pickers and WebView2 behavior are acceptance-relevant). The direct Python development launch is not sufficient for native picker checks (see limitation L-09).
 - **Focused execution per milestone:** run the relevant pytest files and frontend check scripts for the affected section; do not run the exhaustive backend suite at every milestone.
-- **Full checklist execution:** after GUI-07 implementation and refinement, execute all sections on a single identified build. Options for planned sections must be refined first.
+- **Full checklist execution:** after GUI-07 implementation and refinement, execute all sections on a single identified build. GUI-05 is already refined; GUI-06 and GUI-07 options must be refined when implemented.
 - **No baseline mutation:** acceptance runs should use disposable copies of projects. Do not pollute repository examples with test edits. If any acceptance fixture/sandbox is needed at execution time, create it outside version control and record its location; this checklist does not create fixtures.
+- **Keep shared lifecycle scenarios single-covered:** cross-project job isolation, partial-save recovery and conflict-copy checks are defined in GUI03-QA-10, GUI04-QA-09 and GUI05-QA-06; other sections reference them instead of duplicating the same scenario.
 
 Reference focused commands (existing):
 
 ```powershell
-# Frontend pure-logic checks (Node; no browser automation)
+# Frontend pure-logic/source-guard checks (Node; no browser or React DOM automation)
 cd frontend
 npm run check:workflow-draft
 npm run check:presentation-draft
 npm run check:verification-presentation
+npm run check:export-presentation
 npm run check:layout-utilities
+npm run check:dialog-requests
 npm run build
 
 # Focused backend app tests
 python -m pytest tests/test_app_api.py tests/test_app_projects.py `
   tests/test_app_persistence.py tests/test_app_jobs.py `
   tests/test_app_workflow.py tests/test_app_presentation.py `
-  tests/test_app_verification.py tests/test_doctor.py -q
+  tests/test_app_verification.py tests/test_app_render.py `
+  tests/test_app_dialogs.py tests/test_app_file_policy.py `
+  tests/test_doctor.py -q
 ```
 
-> Note: frontend check scripts exercise pure TypeScript modules (draft validation, serialization, status helpers, scrolling math, presentation labels). They do **not** render the React UI or drive a browser. See §10 for automation gaps.
+> Note: frontend check scripts exercise pure TypeScript modules (draft validation, serialization, status helpers, scrolling math, presentation/verification/export labels, dialog outcome/gate helpers) and, in some `.mjs` wrappers (`check-verification-presentation.mjs`), source-text regression guards. They do **not** mount React, render the UI, drive a browser/WebView2, open native dialogs or run real FFmpeg/Playwright jobs. `tests/test_app_render.py` and `tests/test_app_verification.py` predominantly use injected/fake runners. See §12.4 for automation gaps.
 
 ---
 
@@ -168,17 +192,17 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 
 ### GUI01-QA-05 — Workspace navigation and disabled-section honesty
 
-- **Scenario:** Open a project and traverse the workspace sections, including attempts to enter disabled/upcoming ones.
+- **Scenario:** Open a project and traverse the workspace sections, including attempts to enter the remaining disabled/upcoming ones.
 - **Objective:** Verify navigation reflects only implemented workspaces and upcoming placeholders are honest.
 - **Preconditions:** An open project.
 - **Steps:**
-  1. Visit Overview, Workflow, Presentation and Verification.
-  2. Attempt to activate Recording, Narration and Export.
-  3. Inspect placeholder copy and controls.
-- **Expected result:** Enabled sections render real implemented content; disabled sections cannot be entered and show an honest Upcoming explanation; no placeholder controls, charts or simulated data appear; section labels correspond to actual implemented surfaces. Note any stale "Not available in GUI-1" wording as a terminology issue to update when sections land (limitation L-08) — do not change code in this QA pass.
+  1. Visit Overview, Workflow, Presentation, Verification and Export Workspace; confirm each renders its real implemented surface.
+  2. Attempt to activate Recording Studio and Narration Studio (the remaining disabled sections).
+  3. Inspect placeholder copy and controls, and stale milestone wording on Overview/Upcoming panels.
+- **Expected result:** Enabled sections (including Export Workspace) render real implemented content; disabled sections (Recording Studio, Narration Studio) cannot be entered and show an honest Upcoming explanation; no placeholder controls, charts or simulated data appear; section labels correspond to actual implemented surfaces. Stale copy such as "Not available in GUI-1", "only project management is enabled in this milestone", and Overview "next milestones"/"studio is being assembled" text is recorded as a terminology issue (limitation L-08) for a future copy pass — do not change code in this QA pass.
 - **Classification:** B. Manual, C. Integrated
 - **Status:** Planned
-- **Evidence:** Manual inspection of workspace shell; historical basis in `docs/milestones/AN-06_GUI-01_PASS1_ACCEPTANCE_AUDIT.md` (deferred sections). **Automation gap:** workspace navigation is not automated.
+- **Evidence:** Manual inspection of workspace shell (`Workspace.tsx` `workspaceSections` / `Upcoming` / Overview); historical basis in `docs/milestones/AN-06_GUI-01_PASS1_ACCEPTANCE_AUDIT.md` (deferred sections); GUI-05 Export Workspace implementation basis §7. **Automation gap:** workspace navigation is not automated.
 
 ### GUI01-QA-06 — Project overview reflects real document facts and refreshes after save
 
@@ -345,7 +369,7 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 
 ## 5. GUI-03 — Presentation Editor
 
-**Implementation basis:** retrospective — implemented in GUI-03 plus GUI-03.1 UX refinement and GUI-03.2 branding refinement. Includes storyboard reorder, scene presentation editing, cues/callouts, project presentation/audio settings, inline/sidecar branding with validated custom font upload, live CSS branding preview and contrast guidance, validation/save/stale/revert flows. No rendered video/frame preview exists; timeline shows authored holds only.
+**Implementation basis:** retrospective — implemented in GUI-03 plus GUI-03.1 UX refinement and GUI-03.2 branding refinement. Includes storyboard reorder, scene presentation editing, cues/callouts, project presentation/audio settings, inline/sidecar branding with validated custom font upload, live CSS branding preview and contrast guidance, validation/save/stale/revert flows, and CD-01 partial-save reconciliation when a sidecar branding write succeeds but the project-document write fails. No rendered video/frame preview exists; timeline shows authored holds only. Shared dialog/file-policy hardening is implemented in `dialogs.py`/`file_policy.py` with packaged native-picker runtime still unverified (L-09).
 
 ### GUI03-QA-01 — Storyboard order and reorder with whole-step preservation
 
@@ -414,7 +438,7 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 - **Expected result:** Inline edits write the project document; sidecar edits write only the sidecar via the dedicated endpoint, leaving the project YAML sidecar reference untouched/not duplicated; unrelated sidecar keys preserved; no-op save does not rewrite; stale hashes rejected without overwrite; invalid branding rejected without writing; CLI reads updated sidecar.
 - **Classification:** A. Automated, C. Integrated
 - **Status:** Planned
-- **Evidence:** `tests/test_app_presentation.py::test_presentation_sidecar_branding_reference_is_preserved`, `::test_sidecar_branding_is_editable_without_touching_project_yaml`, `::test_presentation_validation_errors_reject_without_writing`; stale sidecar/document assertions in `tests/test_app_presentation.py`; historical basis GUI-03 report §2.
+- **Evidence:** `tests/test_app_presentation.py::test_presentation_sidecar_branding_reference_is_preserved`, `::test_sidecar_branding_is_editable_without_touching_project_yaml`, `::test_presentation_validation_errors_reject_without_writing`; stale sidecar/document assertions in `tests/test_app_presentation.py`; historical basis GUI-03 report §2. Combined sidecar-branding + document partial failure is covered by GUI03-QA-10 (CD-01).
 
 ### GUI03-QA-06 — Supported fonts, validated custom font upload and native picker
 
@@ -474,11 +498,26 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 - **Status:** Planned
 - **Evidence:** `frontend/scripts/presentationDraft.checks.ts` patch/no-op/revert/dirty/status checks; `tests/test_app_presentation.py::test_presentation_validation_errors_reject_without_writing` and stale rejection assertions; `tests/test_app_workflow.py::test_update_document_rejects_a_stale_document_token` (shared save path); manual UI lifecycle.
 
+### GUI03-QA-10 — Sidecar branding partial-save recovery (CD-01)
+
+- **Scenario:** In a sidecar-branded project, edit branding and a project-document field together and save. The branding sidecar write succeeds but the document persistence fails (e.g. the document is made stale concurrently or the write errors). Inspect files, message, retry and reload.
+- **Objective:** Verify a successful sidecar write is reconciled and reported as partial success so pending document edits can be retried without stale-token dead-ends or lost edits.
+- **Preconditions:** Disposable project using `branding: branding.yaml` with unrelated sidecar keys; ability to force the document save to fail after the sidecar request succeeds (injected failure or external change to `workflow.yaml`).
+- **Steps:**
+  1. Edit a sidecar branding field (for example accent/name) and a document-owned presentation field (for example opening title or scene caption) in one unsaved draft.
+  2. Trigger Save with the document update forced to fail after the sidecar update succeeds (test build injected failure, or concurrent external edit producing stale project hash).
+  3. Inspect `branding.yaml`, `workflow.yaml`, the action-bar status, dirty state and failure banner/message.
+  4. Retry Save without reloading; then reload/reopen the project and inspect both files and the read model.
+- **Expected result:** The sidecar branding change persists and unrelated sidecar keys are preserved; the failed document write leaves `workflow.yaml` unchanged; the editor reconciles its document baseline from the successful branding response while keeping pending document edits; the UI reports partial success explicitly ("Branding was saved, but the presentation document could not be written. Your document edits are still pending; save again to complete.") rather than generic Save failed/`stale_document`; retry with the current sidecar sha succeeds, persists the remaining document edits, and clears dirty/partial state; reload shows both changes; no branding or document edits are silently lost and no stale-token dead-end remains.
+- **Classification:** A. Automated, B. Manual, C. Integrated
+- **Status:** Planned
+- **Evidence:** `tests/test_app_presentation.py::test_sidecar_branding_persists_when_document_update_fails` (service-level sidecar persistence, retry with current sidecar sha and subsequent document update); `PresentationEditor.tsx` partial-success reconciliation and `partial_success` failure kind; `tests/test_app_presentation.py::test_sidecar_branding_is_editable_without_touching_project_yaml`, `::test_presentation_sidecar_branding_reference_is_preserved`; manual/integrated forced partial-failure scenario. **Automation gap:** the frontend partial-success reconciliation and message are not covered by a React test or pure TypeScript check; execute the UI scenario and record file hashes/values and messages (audit QA-X-02, R-08).
+
 ---
 
 ## 6. GUI-04 — Verification Editor
 
-**Implementation basis:** retrospective — GUI-04.1 verification service/read model and Verification Editor exist with tests and UI, but no dedicated milestone implementation/acceptance report was found under `docs/milestones/` (limitation L-11). The editor reads `verification-report.json` verbatim, shows the five closed outcomes, guards stale reports, and only links to workflow steps when the report matches the current project. Verification runs as a non-cancellable tracked job. Evidence is text-only; there is no media/artifact viewer yet.
+**Implementation basis:** retrospective — GUI-04.1 verification service/read model and Verification Editor exist with tests and UI, but no dedicated milestone implementation/acceptance report was found under `docs/milestones/` (limitation L-11). The editor reads `verification-report.json` verbatim, shows the five closed outcomes, guards stale reports, and only links to workflow steps when the report matches the current project. Verification runs as a non-cancellable tracked job. Active-job read model is project-scoped by unique project path and the editor's load/poll identity guards generation/path changes (CD-02 remediation). Evidence is text-only; there is no media/artifact viewer yet. Shared dialog/file-policy hardening is present; packaged native-picker runtime remains unverified (L-09).
 
 ### GUI04-QA-01 — Run verification as a tracked job and read report verbatim
 
@@ -588,88 +627,121 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
   1. Start verification; navigate to another section and back; reload the workspace/app if feasible.
   2. Look for cancel and fabricated percentage/progress controls.
   3. Observe terminal success/failure updates.
-- **Expected result:** Active verification job is reattached/loaded on mount and polled until terminal; navigation does not lose job tracking; no cancel button is offered because verification has no cooperative cancel hook (cancellable=false); no simulated progress percentages; terminal state updates UI and refreshes report availability.
+- **Expected result:** Active verification job for the current project is reattached/loaded on mount and polled until terminal; navigation does not lose job tracking; no cancel button is offered because verification has no cooperative cancel hook (cancellable=false); no simulated progress percentages; terminal state updates UI and refreshes report availability; cross-project attribution/switch behavior is covered by GUI04-QA-09. Closing/relaunching the app during a run loses in-memory job tracking (no resume) and may leave an incomplete run directory; verify packaged shutdown/restart separately (L-14, R-05) without claiming success.
 - **Classification:** A. Automated, C. Integrated
 - **Status:** Planned
-- **Evidence:** `tests/test_app_verification.py::test_concurrent_run_is_refused_and_failure_is_safe`; `tests/test_app_jobs.py` lifecycle/cancellation model; `vouchreel/app/verification.py` (cancellable=False, active-job check); manual integrated navigation. **Known limitation:** L-03.
+- **Evidence:** `tests/test_app_verification.py::test_concurrent_run_is_refused_and_failure_is_safe`; `tests/test_app_jobs.py` lifecycle/cancellation model; `vouchreel/app/verification.py` (cancellable=False, active-job check); manual integrated navigation; packaged shutdown/restart runtime smoke (R-05). **Known limitations:** L-03, L-14.
+
+### GUI04-QA-09 — Cross-project verification isolation and stale-response protection (CD-02)
+
+- **Scenario:** Start a slow verification run in project A, then switch to project B (including a project with the same display name but a different path) while A's job is active or while loads/polls are in flight. Attempt Run in B, inspect banners/buttons/read-model attribution, switch back and forth (A→B→A), and let A finish.
+- **Objective:** Verify verification active-job state and UI are scoped by unique project path, no job/report is misattributed across projects, stale responses cannot overwrite current state, and the global single-run refusal is explained neutrally.
+- **Preconditions:** Two projects (including a same-name/different-path pair); slow/injected verification runner or long real run; running app token/port; disposable state.
+- **Steps:**
+  1. Open project A and start verification; record job ID and confirm A's read model reports its own `activeJob`.
+  2. Switch to project B (create/open another project, and repeat with same display name in a different parent path) while A's job is active; inspect Verification banner, Run button and `activeJob`.
+  3. Attempt Run in B; record status/code/message. Switch back to A while A is still active and confirm A discovers/reattaches its own job.
+  4. Switch A→B→A while an in-flight load/poll from the previous identity is pending; then let A reach terminal and inspect B/A state and reports.
+- **Expected result:** Active-job read model is project-path scoped: B returns `activeJob: null` and shows no "Verification is running" banner or Run disabled for A's job, even when display names match; A still discovers its own job and reattaches. A Run attempt in B under the global single-run policy returns `verification_already_running` with neutral conflict copy ("A verification run is already in progress. Wait for it to finish before starting another.") and B remains usable; no "for this project" misattribution. In-flight loads/polls from a previous project path or generation are discarded (including after A→B→A), so stale responses cannot overwrite state or refresh the wrong project. Terminal completion clears active state; B can start its own run after A finishes; reports remain project-scoped; no cancel is promised (L-03).
+- **Classification:** A. Automated, B. Manual, C. Integrated
+- **Status:** Planned
+- **Evidence:** `tests/test_app_verification.py::test_cross_project_verification_isolation`, `::test_cross_project_verification_switch_back_and_forth`, `::test_cross_project_verification_same_name_different_path`; `frontend/scripts/verificationPresentation.checks.ts` (`verificationPollIsCurrent` same-name/different-path, in-flight project switch, A→B→A generation; `npm run check:verification-presentation`); source regression guards in `frontend/scripts/check-verification-presentation.mjs`; `VerificationEditor.tsx` active identity/generation guards and `Workspace.tsx` keyed remount; `vouchreel/app/verification.py` `_active_projects` + project-scoped `latest.activeJob`; manual/integrated project-switch walkthrough. **Automation gap:** React/browser project-switch UI and in-flight polling are not executed automatically; packaged desktop behavior remains runtime-unverified (R-06).
 
 ---
 
-## 7. GUI-05 — Render / Export
+## 7. GUI-05 — Render & Export Studio (Export Workspace)
 
-> **PLANNED — TO BE REFINED AFTER IMPLEMENTATION**
->
-> GUI-05 is not implemented. The `export` section is currently disabled/Upcoming. The cases below are provisional acceptance areas derived from `docs/milestones/GUI-02_WORKSPACE_ARCHITECTURE_RECONNAISSANCE.md` §15 (GUI-05), `docs/architecture.md`, `README.md` and the roadmap. Classifications, steps, evidence and expected details must be refined when GUI-05 is implemented.
+**Implementation basis:** implemented — GUI-05 slices 1–4 plus later file/dialog and export-presentation hardening. The `export` section is enabled as **Export Workspace** and integrates the existing render engine: read-only preflight (doctor checks plus managed-narration approval/preflight state), Render walkthrough as a tracked non-cancellable job, the five-stage ladder (Preflight → Capture → Compose → Encode → Validate), truthful capture `Step N of M` when events supply it, fresh per-run output directories with manifests/reports, saved-document hashing and staleness, latest result review with authenticated video preview and typed artifacts, output facts (resolution/frame rate/duration/audio/warnings/notes), explicit Open folder, and honest empty/failed/incomplete/stale/error states. No cancel control, percentage or ETA is offered (L-13). Packaged WebView2 playback/open-folder and real Windows preflight remain runtime-unverified (R-13, R-14): backend tests use injected/fake runners and frontend checks are pure TypeScript. Shared file-policy containment and dialog hardening are present; packaged native picker runtime is unverified (L-09, R-02).
 
 ### GUI05-QA-01 — Preflight checklist reflects real readiness
 
-- **Scenario:** Open Export for a project with real doctor and narration-approval conditions; inspect preflight before rendering.
-- **Objective:** Verify preflight summarizes actual blockers/warnings instead of fabricated readiness.
-- **Preconditions:** Project with known doctor state (e.g. missing dependency) and narration approval state; GUI-05 implemented.
+- **Scenario:** Open Export Workspace for a project with real doctor and managed-narration readiness conditions; inspect preflight before rendering and after changing the environment.
+- **Objective:** Verify preflight summarizes actual blockers/warnings and unavailable states instead of fabricated readiness, and never starts a render or writes project files.
+- **Preconditions:** Renderable project with known doctor state (e.g. missing dependency) and narration approval/preflight state; disposable copy; packaged Windows target for real environment checks.
 - **Steps:**
-  1. Open Export and inspect preflight items.
-  2. Compare with doctor results and narration approval state.
-  3. Resolve a blocker and refresh/reopen.
-- **Expected result:** Preflight lists real doctor checks and narration approval state, distinguishes blocking failures from advisory warnings, explains how to resolve blockers, and updates when state changes; no hard-coded ready state.
-- **Classification:** B. Manual, C. Integrated *(provisional)*
+  1. Open Export Workspace and observe preflight loading → ready / not ready / unavailable states and the Refresh control.
+  2. Compare displayed checks, blocking/warning counts and narration message/reasons with doctor results and approval state; confirm preflight is read-only and uses the saved project (edit externally and refresh).
+  3. Resolve a blocker and refresh; separately inject unavailable/malformed preflight results and confirm safe state and retry.
+- **Expected result:** Preflight lists real doctor checks and managed-narration readiness/reasons from the saved project, distinguishes blocking failures from advisory warnings, explains why rendering is disabled, and updates on Refresh; unavailable/malformed preflight is never treated as ready and a later successful refresh can restore readiness; render action is enabled only when ready and no active job exists; no hard-coded readiness, no project writes and no automatic render start.
+- **Classification:** A. Automated, B. Manual, C. Integrated
 - **Status:** Planned
-- **Evidence:** No implementation yet. Design source: GUI-02 recon §15 GUI-05; existing engine foundation `tests/test_doctor.py` and narration approval tests. To be replaced by GUI-05 tests.
+- **Evidence:** `tests/test_app_render.py::test_preflight_ready_environment`, `::test_preflight_uses_saved_project_after_external_edit`, `::test_preflight_missing_required_dependency_is_completed_not_ready`, `::test_preflight_managed_narration_not_ready`, `::test_default_preflight_runner_reuses_doctor_and_is_read_only`, `::test_default_preflight_managed_narration_is_read_only`, `::test_preflight_unavailable_and_malformed_results_are_safe`; `frontend/scripts/exportPresentation.checks.ts` preflight states/action gating (`npm run check:export-presentation`); manual/integrated real Windows preflight and retry to be recorded. **Automation gap:** React preflight rendering and real Windows environment/preflight UI are manual (R-14).
 
-### GUI05-QA-02 — Render as tracked job with truthful stages and fresh run directory
+### GUI05-QA-02 — Render as tracked job with truthful stages, fresh run directory and reattachment
 
-- **Scenario:** Start a render and observe job state, stage indicators and capture progress; verify directory allocation.
-- **Objective:** Verify rendering uses the shared job/run-directory infrastructure and reports only real progress.
-- **Preconditions:** Renderable project; GUI-05 implemented.
+- **Scenario:** Start a render and observe job state, stage indicators and capture progress; verify directory allocation, concurrent-start behavior, navigation/reattachment and cancel/percentage honesty.
+- **Objective:** Verify rendering uses the shared job/run-directory infrastructure, reports only real progress, reattaches to the owning project's active job and never promises cancellation or fabricated percentages.
+- **Preconditions:** Renderable project; ability to inject a slow/failing runner or use a real render; disposable copy; running app token/port.
 - **Steps:**
-  1. Start Render; observe job/stage states.
-  2. Compare stage and capture `N/M` info with actual engine events/logs.
-  3. Verify each attempt writes to a fresh empty run directory (never reuses non-empty dir); test duplicate/concurrent start behavior.
-- **Expected result:** Render runs as a tracked job into a fresh empty run directory; non-empty directories are never reused; stage ladder reflects real stages (Preflight → Capture → Compose → Encode → Validate) and capture step `N/M` only if genuinely wired; no fabricated percentage (decision D3); job lifecycle states are accurate.
-- **Classification:** A. Automated, C. Integrated *(provisional)*
+  1. Start Render; observe active job/progress and the five-stage ladder.
+  2. Compare stage and capture `Step N of M` text with actual engine events/logs; test missing, partial and malformed event lines.
+  3. Verify each attempt writes to a fresh empty run directory and writes manifest/report atomically; never reuses a non-empty directory.
+  4. Attempt a second start in the same project while active; then navigate away and back/reload during an active run and observe reattachment/terminal refresh.
+  5. Inspect for cancel, percentage or ETA controls; confirm poll failures preserve the last known state and retry.
+- **Expected result:** Render runs as a tracked job (`cancellable: false`, no cancel route/UI) into a fresh unique empty run directory; non-empty directories are never reused; stage ladder reflects real stages (Preflight → Capture → Compose → Encode → Validate) and capture `Step N of M` appears only when event data supplies it; missing/malformed/partial progress stays neutral and never invent steps; no fabricated percentage, ETA or success (L-13); same-project concurrent start is refused with `render_already_running` and active-job read model; active job for the current project is reattached/polled on mount and after navigation, poll errors keep last known state with visible retry notice, and terminal completion clears active state/refreshes result. Cross-project conflict copy/visibility is covered by GUI05-QA-06. Closing the app mid-render interrupts the daemon job and leaves a partial run directory; verify packaged shutdown/restart separately without claiming success (L-13, L-14, R-05).
+- **Classification:** A. Automated, C. Integrated
 - **Status:** Planned
-- **Evidence:** No implementation yet. Design: GUI-02 recon §15 GUI-05, decisions D3/B4; engine tests `tests/test_cli.py`, `tests/test_orchestration.py`, `tests/test_audio_render.py`. Refine after implementation.
+- **Evidence:** `tests/test_app_render.py::test_render_success_report_manifest_and_read_model`, `::test_runs_use_fresh_unique_directories_and_never_overwrite`, `::test_default_runner_delegates_to_cli_pipeline_and_writes_report`, `::test_render_progress_exposes_stages_and_capture_steps`, `::test_render_progress_handles_missing_and_empty_events_file`, `::test_capture_failure_progress_is_truthful_and_terminal`, `::test_two_argument_runners_remain_compatible_and_progress_never_leaks`, `::test_concurrent_render_is_refused_and_active_job_is_reported`, `::test_manifest_and_report_use_atomic_writes`; `tests/test_app_jobs.py` lifecycle; `frontend/scripts/exportPresentation.checks.ts` stage/capture/poll/action checks (`npm run check:export-presentation`); `ExportWorkspace.tsx` polling/remeasurement. **Automation gap:** rendered React progress/navigation/reattachment and real engine progress are manual/integrated (R-04); packaged shutdown/restart during an active render is runtime-unverified (R-05, L-13/L-14).
 
-### GUI05-QA-03 — Successful render: video preview and output facts
+### GUI05-QA-03 — Successful render: video preview, typed artifacts and output facts
 
-- **Scenario:** Complete a real render and inspect the output preview, facts and artifacts.
-- **Objective:** Verify the finished deliverable is playable in the app and reported truthfully.
-- **Preconditions:** Renderable project with working FFmpeg/browser; packaged Windows app (WebView2 codec check).
+- **Scenario:** Complete a real render, inspect video preview/artifact access and output facts, then make the saved project stale and inspect a second attempt.
+- **Objective:** Verify the finished deliverable is previewable/accessible in the app and reported truthfully from real output/validation data.
+- **Preconditions:** Renderable project with working FFmpeg/browser; packaged Windows app for WebView2 codec/playback check; disposable copy.
 - **Steps:**
-  1. Render to completion.
-  2. Play `walkthrough.mp4` in the preview via the project-scoped artifact URL.
-  3. Compare output facts (resolution, frame rate, decode validation, artifacts such as SRT/keyframes/events/report) with `validate_output` and files on disk.
-- **Expected result:** `walkthrough.mp4` plays in the packaged app with working H.264/AAC support; output facts match `validate_output` (1920×1080, 30 fps, decode passed, etc.); available side artifacts are listed truthfully; completion state is clear.
-- **Classification:** A. Automated, B. Manual *(provisional)*
+  1. Render to completion and observe the clear completed state.
+  2. Play/seek `walkthrough.mp4` in the preview via the authenticated project-scoped artifact URL; inspect typed supporting artifacts (keyframes sorted, images/text/binary/report) and download/preview actions; test a missing/moved artifact error.
+  3. Compare output facts (resolution, frame rate, duration, audio, validation/decode result, warnings/notes) and listed artifacts with `validate_output`/report/manifest and files on disk, including optional-evidence omissions.
+  4. Edit/save the project after render; re-open Export and inspect the stale banner; start a second attempt and confirm updated saved-document hash/fresh run.
+- **Expected result:** Completion is clearly presented only when the run actually validated; `walkthrough.mp4` plays/seeks in packaged WebView2 with working H.264/AAC support (or a truthful supported-path error rather than a broken promise — R-13); output facts match the real report/manifest/`validate_output` (resolution, frame rate, duration, audio, validation) and omit unavailable optional evidence without fabrication; warnings/notes are surfaced truthfully; typed side artifacts are listed/accessible only when present and never expose filesystem paths; a saved-project hash change produces a visible stale banner; a second render uses a fresh directory and the updated saved hash; no success facts are shown for incomplete/failed output.
+- **Classification:** A. Automated, B. Manual, C. Integrated
 - **Status:** Planned
-- **Evidence:** No implementation yet. Design: GUI-02 recon §15 GUI-05 and WebView2 codec risk; requires render job lifecycle/`validate_output` passthrough/CSP media tests plus packaged-app playback check. Refine after implementation.
+- **Evidence:** `tests/test_app_render.py::test_render_success_report_manifest_and_read_model`, `::test_output_facts_can_omit_optional_evidence`, `::test_render_read_model_lists_existing_typed_artifacts`, `::test_saved_document_hash_staleness_after_project_edit`, `::test_second_attempt_hashes_updated_saved_document`, `::test_artifact_full_get_head_and_range_requests`, `::test_artifact_oversized_range_values_saturate_or_reject`, `::test_artifact_large_file_streams_without_read_bytes`, `::test_default_runner_delegates_to_cli_pipeline_and_writes_report`; `frontend/scripts/exportPresentation.checks.ts` output facts/notices/artifact-kind/keyframe ordering/blob store/stale checks; `ExportWorkspace.tsx` preview/actions. **Automation gap:** real FFmpeg/Playwright render and packaged WebView2 H.264/AAC playback/download are runtime-unverified (R-04, R-13); tests use injected/fake runners.
 
-### GUI05-QA-04 — Render failure presentation
+### GUI05-QA-04 — Render failure, incomplete and invalid output presentation
 
-- **Scenario:** Force a render failure (e.g. bad selector, missing dependency, FFmpeg error) and inspect the UI/artifacts.
-- **Objective:** Verify failures are honest, actionable and never presented as success.
-- **Preconditions:** Project/setup that fails deterministically; GUI-05 implemented.
+- **Scenario:** Force a render failure (e.g. bad selector, missing dependency, FFmpeg error), and exercise failed/incomplete/unvalidated/malformed output and manifest-write failure states; then recover with a new attempt.
+- **Objective:** Verify failures are honest, actionable, diagnosable and never presented as success or valid partial video.
+- **Preconditions:** Project/setup that fails deterministically; ability to inject runner/validation/manifest failures or edit disposable output manifests; disposable copy.
 - **Steps:**
-  1. Start render to failure.
-  2. Inspect job state, error message and any failure artifact/log references.
-  3. Confirm no success state or partial video is claimed as valid.
-- **Expected result:** Job enters failed state with an actionable user-facing message; failure artifact/log is surfaced if produced; no completion/success presentation; run output remains diagnosable as designed; no leaked internals.
-- **Classification:** B. Manual, C. Integrated *(provisional)*
+  1. Start a render to failure; inspect job/run state, failure message/code and listed failure artifacts.
+  2. Exercise incomplete states (run directory/manifest missing), malformed manifest/report, unvalidated output and manifest-write failure.
+  3. Confirm no completion/success presentation and no partial video is listed as valid; inspect allowlisted safe error payload.
+  4. Fix the condition and start a new attempt; confirm a distinct fresh run directory and recovery.
+- **Expected result:** Job enters failed state with an actionable, allowlisted user-facing message and no leaked internals/secrets/tracebacks; failure artifact/log is surfaced when produced; failed runs list failure artifacts but never partial video; missing manifest is reported as incomplete (not success); malformed manifest/report is a safe error; unvalidated output and manifest-write failure are reported as failure without success facts; previous output remains diagnosable and a subsequent attempt allocates a distinct fresh directory and can succeed.
+- **Classification:** A. Automated, B. Manual, C. Integrated
 - **Status:** Planned
-- **Evidence:** No implementation yet. Design: GUI-02 recon §15 GUI-05 error presentation; engine failure tests. Refine after implementation.
+- **Evidence:** `tests/test_app_render.py::test_failed_render_manifest_and_safe_error_without_success`, `::test_unvalidated_output_is_failure_and_next_attempt_is_distinct`, `::test_narration_failure_maps_to_safe_code`, `::test_missing_manifest_is_reported_incomplete_not_success`, `::test_malformed_manifest_is_safe_error`, `::test_manifest_write_failure_never_reports_success`, `::test_failed_run_lists_failure_artifacts_but_never_partial_video`, `::test_failed_manifest_error_payload_is_allowlisted`, `::test_capture_failure_progress_is_truthful_and_terminal`; `frontend/scripts/exportPresentation.checks.ts` output facts/notices/start-error checks; manual integrated forced failure and recovery (R-04, R-08). **Automation gap:** rendered React failure UI is manual; real failure modes are runtime-unverified.
 
-### GUI05-QA-05 — Output access and open-folder safety
+### GUI05-QA-05 — Output access, artifact security and open-folder safety
 
-- **Scenario:** Use the post-render open-folder action and probe artifact endpoint access controls.
-- **Objective:** Verify local file/media access is explicit, authenticated and project-scoped.
-- **Preconditions:** Completed render; running app token/port; GUI-05 implemented.
+- **Scenario:** Use the post-render open-folder action and probe artifact/open-folder endpoint access controls, range/streaming behavior and output-root link handling.
+- **Objective:** Verify local file/media access is explicit, authenticated, allow-listed, containment-enforced and project-scoped.
+- **Preconditions:** Completed render (and a failed run for failure artifacts); running app token/port; disposable project; packaged Windows app for Explorer check.
 - **Steps:**
-  1. Trigger "Open folder" and confirm it requires explicit user action.
-  2. Request artifact endpoints without token, with traversal/outside-project paths and non-allow-listed files.
-  3. Confirm same-origin media loads under CSP without broadening to arbitrary file access.
-- **Expected result:** Opening Explorer happens only via explicit action; artifact endpoint requires auth, serves only allow-listed project-scoped artifacts and rejects traversal/outside paths; CSP allows same-origin media only; no arbitrary filesystem read.
-- **Classification:** A. Automated, B. Manual *(provisional)*
+  1. Trigger "Open folder" and confirm it requires explicit user action and never opens automatically; test unsupported/failure and unknown/traversal/symlink runs.
+  2. Request artifact endpoints without token, with wrong/unknown run IDs/artifact keys, traversal/outside-project paths, symlink escapes, cross-project access and non-allow-listed files.
+  3. Exercise full GET, HEAD, Range (including oversized ranges) and large-file streaming; confirm path/secret never leaks.
+  4. Confirm same-origin media loads under CSP without broadening to arbitrary file access; verify linked `output/render` roots/runs are rejected for new runs and ignored in discovery.
+- **Expected result:** Opening Explorer happens only via explicit action and reports unsupported/failure safely; artifact endpoint requires auth, serves only allow-listed typed artifacts inside the owning project's run directory and rejects unknown runs/keys, traversal, outside paths and symlink escapes without leaking paths; GET/HEAD/Range/oversize/large streaming are correct; CSP allows same-origin media only; no arbitrary filesystem read; linked output roots/run directories are rejected/ignored; render routes require an open project.
+- **Classification:** A. Automated, B. Manual
 - **Status:** Planned
-- **Evidence:** No implementation yet. Design: shared assertions GUI-02 recon §17.2, decisions D1/B7; new API security tests required. Refine after implementation.
+- **Evidence:** `tests/test_app_render.py::test_render_routes_require_open_project`, `::test_artifact_unknown_run_key_and_traversal_are_rejected`, `::test_artifact_auth_is_required_and_paths_never_leak`, `::test_artifact_full_get_head_and_range_requests`, `::test_artifact_oversized_range_values_saturate_or_reject`, `::test_artifact_large_file_streams_without_read_bytes`, `::test_artifact_symlink_escape_is_rejected`, `::test_open_folder_uses_injected_opener_and_is_not_automatic`, `::test_open_folder_rejects_unknown_and_traversal_runs`, `::test_open_folder_failure_and_unsupported_platform_are_safe`, `::test_open_folder_rejects_symlink_escape`, `::test_render_output_root_link_is_rejected_for_run_and_discovery`, `::test_render_discovery_ignores_linked_run_directory`; `tests/test_app_file_policy.py` containment; `frontend/scripts/exportPresentation.checks.ts` open-folder errors; manual packaged WebView2 playback/open-folder/Explorer check (R-13). **Automation gap:** real Windows Explorer/open-folder and packaged WebView2 artifact behavior are runtime-unverified; tests use injected openers/clients.
+
+### GUI05-QA-06 — Cross-project render conflict uses neutral messaging (CD-03)
+
+- **Scenario:** Start a slow render in project A, switch to project B, inspect B's Export Workspace/preflight, attempt Render walkthrough, observe conflict copy, then switch back to A while A's render is still active.
+- **Objective:** Verify the global single-render policy never attributes another project's render to the current project, returns no misattributed active job/progress, and explains the conflict neutrally.
+- **Preconditions:** Two renderable projects A and B; slow render runner or real render in A; running app token/port; disposable state.
+- **Steps:**
+  1. Open project A and start a render; record job/run ID.
+  2. Switch/create/open project B and open Export Workspace; inspect active-job/progress/preflight state and refresh.
+  3. Attempt Render walkthrough in B; capture the 409 `render_already_running` error and displayed message.
+  4. Switch back to A while A's render is active; verify progress/disabled start reattach; let A finish; verify A terminal result and that B shows no A result/active job.
+- **Expected result:** B's render read model returns `activeJob: null` and displays no progress/result attributed to A; B's render attempt is refused by the global single-render policy (`render_already_running`) with the neutral message "Another render is already in progress. Wait for it to finish before starting a new render." (not "for this project"); B remains usable and shows no misleading active state; A still discovers/reattaches its active render and shows terminal completion/artifacts; after completion B can start a fresh render; no cross-project files or artifacts are written or presented.
+- **Classification:** A. Automated, B. Manual, C. Integrated
+- **Status:** Planned
+- **Evidence:** `frontend/scripts/exportPresentation.checks.ts` neutral `render_already_running` copy assertion (`npm run check:export-presentation`); `tests/test_app_render.py::test_concurrent_render_is_refused_and_active_job_is_reported` (same-project refusal/activeJob read model); `vouchreel/app/rendering.py` project-scoped `_active_projects`/`latest` with global start refusal; manual/integrated cross-project walkthrough to be recorded. **Automation gap:** no cross-project render API/UI test exists in the suite (audit M-04); rendered UI cross-project state and real render reattachment are runtime-unverified (R-04, R-06).
 
 ---
 
@@ -803,20 +875,23 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 
 ## 10. Cross-GUI Integration
 
-### XGUI-QA-01 — End-to-end authoring journey across implemented workspaces
+Shared lifecycle scenarios are covered once in their primary screen sections: sidecar partial-save recovery in GUI03-QA-10 (CD-01), cross-project verification isolation/stale-response protection in GUI04-QA-09 (CD-02), and cross-project render conflict messaging in GUI05-QA-06 (CD-03). The cases below reference those scenarios rather than duplicating them.
 
-- **Scenario:** Create/open a project, edit workflow, shape presentation, save, reload app, run verification and inspect results and overview.
-- **Objective:** Prove GUI-01–04 cooperate through one project document and real engine outputs.
-- **Preconditions:** Disposable project (or created via GUI-01 flow) with reachable start URL/browser.
+### XGUI-QA-01 — End-to-end authoring and export journey across implemented workspaces
+
+- **Scenario:** Create/open a project, edit workflow, shape presentation, save, reload app, run verification, inspect results and overview, then run preflight and render and inspect the result.
+- **Objective:** Prove GUI-01–05 cooperate through one project document and real engine outputs.
+- **Preconditions:** Disposable project (or created via GUI-01 flow) with reachable start URL/browser and working render environment for the render leg; packaged Windows build for final runtime evidence.
 - **Steps:**
   1. Create or open a project; edit a step and caption in Workflow Editor; save.
   2. Reorder/edit scenes and branding in Presentation Editor; save.
   3. Reload/reopen the project; confirm Overview/Dashboard facts.
   4. Run Verification; inspect outcome matrix and stale/nav links.
-- **Expected result:** Entire journey succeeds with zero page errors and no data/path loss; saved document remains single source of truth; Overview/recent reflect saved state; verification report corresponds to saved workflow hash; displayed facts trace to real data; no editor silently overwrites another's saved changes.
+  5. Open Export Workspace; refresh preflight; start Render walkthrough; observe progress to terminal completion; inspect output facts, video preview/typed artifacts and open-folder action.
+- **Expected result:** Entire journey succeeds with zero page errors and no data/path loss; saved document remains single source of truth; Overview/recent reflect saved state; verification report corresponds to saved workflow hash; render preflight/result corresponds to the saved project and a fresh run directory; displayed facts (verification and render output/artifacts) trace to real data; no editor silently overwrites another's saved changes; unsaved drafts never enter verification or render.
 - **Classification:** B. Manual, C. Integrated
 - **Status:** Planned
-- **Evidence:** Backing service tests across `tests/test_app_projects.py`, `test_app_workflow.py`, `test_app_presentation.py`, `test_app_verification.py`; prior integration reports `GUI-02.5_INTEGRATION_ACCEPTANCE_REPORT.md` and GUI-03 report; manual integrated run to be recorded. **Automation gap:** no browser-level end-to-end test.
+- **Evidence:** Backing service tests across `tests/test_app_projects.py`, `test_app_workflow.py`, `test_app_presentation.py`, `test_app_verification.py`, `test_app_render.py`; prior integration reports `GUI-02.5_INTEGRATION_ACCEPTANCE_REPORT.md` and GUI-03 report; GUI05 recon/`docs/CROSS_GUI_LIFECYCLE_AUDIT.md`; manual integrated run to be recorded. **Automation gap:** no browser-level end-to-end test; real render/verification legs are runtime-unverified (R-03, R-04).
 
 ### XGUI-QA-02 — Verification to Workflow step navigation with freshness and dirty guards
 
@@ -854,24 +929,24 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 - **Steps:**
   1. Dirty both editors; trigger each leave/close/unload action; cancel then confirm.
   2. Save one editor so only the other is dirty; repeat.
-- **Expected result:** Guard triggers whenever either tracked editor is dirty; cancel keeps drafts intact and stays; confirm leaves/discards as labelled; clean state exits without prompt; `beforeunload` warns while dirty. Confirm current scope: guard currently covers workflow + presentation dirty only (L-04); future GUI-05–07 editors must add their dirty states.
+- **Expected result:** Guard triggers whenever either tracked editor is dirty; cancel keeps drafts intact and stays; confirm leaves/discards as labelled; clean state exits without prompt; `beforeunload` warns while dirty. Confirm current scope: guard currently covers workflow + presentation dirty only (L-04); Export Workspace is read-only (no edits to guard), while future GUI-06/07 editors must add their dirty states. Packaged window-close/`beforeunload` behavior is runtime-unverified (R-01).
 - **Classification:** B. Manual
 - **Status:** Planned
-- **Evidence:** Manual UI walkthrough; `App.tsx` dirty guard wiring and GUI-03 report §3. **Automation gap:** dirty-guard behavior is not browser-automated.
+- **Evidence:** Manual UI walkthrough; `App.tsx` dirty guard wiring and GUI-03 report §3; packaged Windows window-close/beforeunload smoke (R-01). **Automation gap:** dirty-guard behavior is not browser-automated.
 
 ### XGUI-QA-05 — Shell/project metadata refresh across workspaces
 
-- **Scenario:** Save changes in Workflow/Presentation and verify header, Overview, Dashboard recent state and verification runs reflect the saved project; switch between projects.
-- **Objective:** Verify app-wide state stays consistent and unsaved drafts never leak into verification.
-- **Preconditions:** Two openable projects; disposable edits.
+- **Scenario:** Save changes in Workflow/Presentation and verify header, Overview, Dashboard recent state, verification runs and render results/staleness reflect the saved project; switch between projects.
+- **Objective:** Verify app-wide state stays consistent, unsaved drafts never leak into verification or rendering, and project switching resets baselines without cross-project job bleed.
+- **Preconditions:** Two openable projects; disposable edits and saved-file changes.
 - **Steps:**
   1. Save edits; observe workspace header/overview/dashboard facts.
-  2. Switch to another project and back; confirm editor baselines reset.
-  3. Run verification right after an unsaved edit is present; confirm saved file is used.
-- **Expected result:** Saved metadata refreshes in workspace/overview/dashboard without stale cache; switching projects loads fresh baselines and does not bleed drafts; verification executes the saved project file (never unsaved drafts) and reports the correct hash; best-effort refresh errors do not corrupt editor state.
+  2. Switch to another project and back; confirm editor baselines reset and no cross-project job state appears (cross-project verification/render isolation scenarios are covered by GUI04-QA-09 and GUI05-QA-06).
+  3. Run verification and render right after an unsaved edit is present; confirm saved files are used and saved-file hash/stale banner updates after a later save.
+- **Expected result:** Saved metadata refreshes in workspace/overview/dashboard without stale cache; switching projects loads fresh baselines and does not bleed drafts or job attribution; verification and render execute the saved project file (never unsaved drafts) and report the correct saved-file hash; saving after a run makes the old verification report/render result stale; best-effort refresh errors do not corrupt editor state.
 - **Classification:** B. Manual, C. Integrated
 - **Status:** Planned
-- **Evidence:** `vouchreel/app/verification.py` worker reloads saved file; `App.tsx` post-save project refresh; `tests/test_app_api.py` lifecycle/document tests; manual integrated check. **Automation gap:** frontend metadata refresh is not browser-automated.
+- **Evidence:** `vouchreel/app/verification.py` worker reloads saved file; `vouchreel/app/rendering.py` saved-file hash/staleness; `App.tsx` post-save project refresh; `tests/test_app_api.py` lifecycle/document tests; `tests/test_app_render.py::test_saved_document_hash_staleness_after_project_edit`, `::test_second_attempt_hashes_updated_saved_document`; manual integrated check. **Automation gap:** frontend metadata refresh is not browser-automated; real UI saved-draft exclusion/runtime freshness is unverified (R-04, R-12).
 
 ---
 
@@ -892,11 +967,11 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 
 ### UX-QA-02 — Long collections, independent scrolling and selection reveal
 
-- **Scenario:** Use a large project (many steps/scenes/cues/events/report entries) in a constrained window; scroll lists/panels and select offscreen items/validation links.
+- **Scenario:** Use a large project (many steps/scenes/cues/events/report entries/artifacts/keyframes) in a constrained window; scroll lists/panels and select offscreen items/validation links.
 - **Objective:** Verify long collections remain usable and selection scrolling doesn't trap the page.
 - **Preconditions:** Large disposable project or generated long collection; window near 960×760.
 - **Steps:**
-  1. Scroll pipeline/storyboard/inspector/report collections independently.
+  1. Scroll pipeline/storyboard/inspector/report/artifact/keyframe collections independently.
   2. Select offscreen items and validation links; observe reveal behavior and page position.
   3. Edit inspector fields and confirm no auto-scroll.
 - **Expected result:** Collections scroll independently without trapping the page; selecting/revealing items brings them into view with sticky-header/action-bar margins; already-visible selections don't jump; editing fields doesn't scroll; UI remains responsive with large collections.
@@ -906,42 +981,43 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 
 ### UX-QA-03 — Sticky headers and action bars at narrow/short sizes
 
-- **Scenario:** Scroll long editors in a narrow/short window and inspect top workspace header and bottom Save/Revert action bar.
-- **Objective:** Verify sticky chrome stays usable without obscuring content or controls.
-- **Preconditions:** Long workflow/presentation content; narrow/short window.
+- **Scenario:** Scroll long editors in a narrow/short window and inspect top workspace header, bottom Save/Revert action bar and Export Workspace preflight/result cards.
+- **Objective:** Verify sticky chrome and long action surfaces stay usable without obscuring content or controls.
+- **Preconditions:** Long workflow/presentation content; rendered Export result/preflight content; narrow/short window.
 - **Steps:**
   1. Scroll inspector to bottom/top; inspect header and action bar visibility.
-  2. Check status labels, button wrapping/stacking and accessibility of last fields.
-- **Expected result:** Sticky top header remains usable; sticky bottom action bar stays visible without covering the last fields (flow padding); status/disabled states legible; controls wrap/stack without overlap; keyboard focus can reach all actions.
+  2. Inspect Export Workspace preflight facts/artifact actions at narrow widths for wrapping/overlap.
+  3. Check status labels, button wrapping/stacking and accessibility of last fields/actions.
+- **Expected result:** Sticky top header remains usable; sticky bottom action bar stays visible without covering the last fields (flow padding); Export preflight/output facts/action rows wrap without overlap; status/disabled states legible; controls wrap/stack without overlap; keyboard focus can reach all actions.
 - **Classification:** B. Manual
 - **Status:** Planned
-- **Evidence:** Manual visual check; shared `EditorActionBar` and CSS per GUI-03 report. **Automation gap:** no visual/sticky behavior automation.
+- **Evidence:** Manual visual check; shared `EditorActionBar` and CSS per GUI-03 report; Export output-facts responsive rules (`styles.css`, AN-REMEDIATION-01). **Automation gap:** no visual/sticky behavior automation.
 
 ### UX-QA-04 — Responsive layout and no horizontal overflow
 
-- **Scenario:** Resize from ~1480px down to ~760px (including 960×760) across dashboard, create flow, workspace sections and both editors.
+- **Scenario:** Resize from ~1480px down to ~760px (including 960×760) across dashboard, create flow, workspace sections, all implemented editors and Export Workspace.
 - **Objective:** Verify the app remains usable at the established narrow-window acceptance sizes with no overflow or page errors.
-- **Preconditions:** Built frontend served by app; sample data in dashboard/recent, create flow, and a project with multiple steps/scenes.
+- **Preconditions:** Built frontend served by app; sample data in dashboard/recent, create flow, a project with multiple steps/scenes and a completed render/preflight state.
 - **Steps:**
-  1. Resize/viewport sweep across screens and open editors.
+  1. Resize/viewport sweep across screens and open editors, including Export Workspace preflight, progress, artifacts and output facts.
   2. Check for horizontal overflow, clipped primary controls and overlapping elements; exercise dirty states.
-- **Expected result:** No horizontal overflow or page errors from 1480px down to 760px; dashboard, create flow, workspace header, pipeline/storyboard, inspector and action bar remain usable; dialogs/modals fit; action bar wraps/stacks.
+- **Expected result:** No horizontal overflow or page errors from 1480px down to 760px; dashboard, create flow, workspace header, pipeline/storyboard, inspector, action bar, Export preflight/stage rail/artifact rows/output facts remain usable; dialogs/modals fit; action bar wraps/stacks.
 - **Classification:** B. Manual
 - **Status:** Planned
-- **Evidence:** Manual responsive sweep following AN-06 audit precedent (1480→760 / 960×760). **Automation gap:** no automated visual/responsive regression test.
+- **Evidence:** Manual responsive sweep following AN-06 audit precedent (1480→760 / 960×760); Export output-facts responsive rules and checks (AN-REMEDIATION-01). **Automation gap:** no automated visual/responsive regression test.
 
 ### UX-QA-05 — Loading, empty, error and retry states
 
-- **Scenario:** Exercise slow/failing API, missing project, no report, invalid report, failed save/stale and failed job across sections.
+- **Scenario:** Exercise slow/failing API, missing project, no report, invalid report, no render yet, incomplete/malformed run manifest, unavailable preflight, failed save/stale and failed job across sections.
 - **Objective:** Verify every data area handles non-happy states safely and recoverably.
 - **Preconditions:** Running app; ability to simulate failure/corruption on disposable data.
 - **Steps:**
-  1. Observe loading states with delayed API (if feasible) and all empty states (no recent, no report, no selection).
-  2. Trigger error states and inspect messages/retry routes.
-- **Expected result:** Each data area shows an honest loading indicator, explanatory empty state, safe actionable error and retry/reload path; no blank panes or fake placeholders; error copy does not leak secrets/internals; boot error has Retry; failed saves/jobs preserve user work and allow recovery.
+  1. Observe loading states with delayed API (if feasible) and all empty states (no recent, no report, no render yet, no selection).
+  2. Trigger error states (including save, verification, preflight, render, artifact/open-folder) and inspect messages/retry routes.
+- **Expected result:** Each data area shows an honest loading indicator, explanatory empty state, safe actionable error and retry/reload path; no blank panes, fake placeholders or fabricated render/verification facts; error copy does not leak secrets/internals; boot error has Retry; failed saves/jobs preserve user work and allow recovery.
 - **Classification:** A. Automated, B. Manual
 - **Status:** Planned
-- **Evidence:** `tests/test_app_api.py::test_api_error_shapes_are_safe`; app service error tests (`tests/test_app_projects.py`, `test_app_verification.py`); manual state matrix. **Automation gap:** React loading/error rendering not automated.
+- **Evidence:** `tests/test_app_api.py::test_api_error_shapes_are_safe`; app service error tests (`tests/test_app_projects.py`, `test_app_verification.py`, `test_app_render.py`, `test_app_presentation.py`); `frontend/scripts/exportPresentation.checks.ts` preflight/start/open-folder/output error checks; manual state matrix. **Automation gap:** React loading/error rendering not automated.
 
 ### UX-QA-06 — Terminology and honesty consistency sweep
 
@@ -949,12 +1025,12 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 - **Objective:** Verify the product reads consistently and honestly after multiple GUI slices.
 - **Preconditions:** Open project with representative content; all implemented sections reachable.
 - **Steps:**
-  1. Review labels: workflow "step" vs presentation "scene"/"storyboard", "Callouts" vs annotations/highlights, "authored holds", verification statuses, upcoming sections.
-  2. Check for stale copy such as "Not available in GUI-1" on upcoming sections and any placeholder/implementation jargon leaking to users.
-- **Expected result:** Terminology is consistent within each surface and truthful (e.g. callouts explained as saved annotations, authored holds labeled, verification statuses past-tense, no fabricated previews); stale copy is identified and scheduled for update as milestones land (L-08); labels match documentation/scope.
+  1. Review labels: workflow "step" vs presentation "scene"/"storyboard", "Callouts" vs annotations/highlights, "authored holds", verification statuses, Export Workspace stage/preflight/output facts, upcoming sections.
+  2. Check for stale copy such as "Not available in GUI-1"/"only project management is enabled in this milestone" on the remaining upcoming sections, Overview "next milestones"/"studio is being assembled" text, and any placeholder/implementation jargon leaking to users.
+- **Expected result:** Terminology is consistent within each surface and truthful (e.g. callouts explained as saved annotations, authored holds labeled, verification statuses past-tense, render output facts trace to real results, no fabricated previews); stale copy on Recording/Narration/Overview is identified and scheduled for update as milestones land (L-08); labels match documentation/scope.
 - **Classification:** B. Manual
 - **Status:** Planned
-- **Evidence:** Manual copy review; `Workspace.tsx` Upcoming copy; GUI-03 report terminology notes. **Automation gap:** no copy snapshot test.
+- **Evidence:** Manual copy review; `Workspace.tsx` Upcoming/Overview copy; `ExportWorkspace.tsx`/`exportPresentation.ts` copy; GUI-03 report terminology notes; Audit findings L-08. **Automation gap:** no copy snapshot test.
 
 ---
 
@@ -962,32 +1038,32 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 
 ### 12.1 Case counts and classifications
 
-Total cases: **57**. Classifications allow multiple labels, so A/B/C totals exceed 57. Counts include provisional classifications for GUI-05–07.
+Total cases: **60** (57 retained from v1.0 + 3 dedicated cases: GUI03-QA-10, GUI04-QA-09, GUI05-QA-06). Classifications allow multiple labels, so A/B/C totals exceed 60. GUI-05 classifications are final against the implemented Export Workspace; only GUI-06–07 classifications remain provisional.
 
 | Section | Cases | A. Automated | B. Manual | C. Integrated |
 |---|---:|---:|---:|---:|
 | GUI-01 Application Shell | 8 | 5 | 5 | 6 |
 | GUI-02 Workflow Editor | 8 | 6 | 6 | 4 |
-| GUI-03 Presentation Editor | 9 | 8 | 6 | 5 |
-| GUI-04 Verification Editor | 8 | 7 | 6 | 3 |
-| GUI-05 Render / Export *(planned)* | 5 | 3 | 4 | 3 |
+| GUI-03 Presentation Editor | 10 | 9 | 7 | 6 |
+| GUI-04 Verification Editor | 9 | 8 | 7 | 4 |
+| GUI-05 Render & Export Studio (implemented) | 6 | 6 | 5 | 5 |
 | GUI-06 Narration Studio *(planned)* | 4 | 4 | 3 | 1 |
 | GUI-07 Recording Studio *(planned)* | 4 | 2 | 3 | 2 |
 | Cross-GUI Integration | 5 | 2 | 4 | 4 |
 | App-wide UX / Scalability | 6 | 2 | 6 | 0 |
-| **Total** | **57** | **39** | **43** | **28** |
+| **Total** | **60** | **44** | **46** | **32** |
 
 ### 12.2 Current status snapshot
 
 | Status | Count |
 |---|---:|
-| Planned | 57 |
+| Planned | 60 |
 | Not Run | 0 |
 | Passed | 0 |
 | Failed | 0 |
 | Blocked | 0 |
 
-All cases start as `Planned`. No execution pass for this checklist has been performed. Earlier milestone reports (AN-06, GUI-02.5, GUI-03) document historical test/manual results, but they do not mark these consolidated cases passed; they are evidence references only.
+All cases start as `Planned`. No execution pass for this checklist has been performed. Earlier milestone reports (AN-06, GUI-02.5, GUI-03), GUI-05 implementation tests/checks, CD-01/02/03 remediation tests and the Cross-GUI Lifecycle Audit targeted reproductions are evidence references only; they do not mark these consolidated cases passed. GUI-06 and GUI-07 cases remain provisional until those workspaces are implemented.
 
 ### 12.3 Existing automated coverage reused by this checklist
 
@@ -996,24 +1072,28 @@ All cases start as `Planned`. No execution pass for this checklist has been perf
 | GUI-01 shell/lifecycle | `tests/test_app_api.py` (auth, origin/host, lifecycle, project endpoints, static), `tests/test_app_projects.py` (create/preview/open/recent), `tests/test_app_persistence.py` | Backend/API contract strong; dashboard/form UI only indirectly covered. |
 | GUI-01 layout utilities | `frontend/scripts/layoutUtilities.checks.ts` (`npm run check:layout-utilities`) | Pure functions: recent filtering/search and collection scrolling math. |
 | GUI-02 Workflow | `tests/test_app_workflow.py`, `tests/test_app_persistence.py`, `frontend/scripts/workflowDraft.checks.ts` (`check:workflow-draft`) | Draft validation/serialization/status/inspector math automated in pure TS; React UI manual. |
-| GUI-03 Presentation | `tests/test_app_presentation.py`, font/upload/dialog tests in `tests/test_app_api.py`, `frontend/scripts/presentationDraft.checks.ts` (`check:presentation-draft`) | Draft, sidecar branding, font upload, contrast logic covered; visual layout/pickers manual. |
-| GUI-04 Verification | `tests/test_app_verification.py`, `tests/test_app_jobs.py`, `frontend/scripts/verificationPresentation.checks.ts` (`check:verification-presentation`) | Service/job/read-back and presentation logic covered; React matrix/detail UI manual. |
-| GUI-05–07 *(planned)* | No GUI-level tests exist. Engine-level suites exist (`test_cli.py`, `test_orchestration.py`, `test_audio_render.py`, `test_narration*.py`, `test_recording.py`, `test_candidates.py`, `test_workflow_generation.py`, `test_verification*.py`, `test_doctor*.py`) | Not GUI acceptance; must add GUI job/API/UI tests per slice. |
-| Cross-GUI / UX | Shared pure helpers (draft/status/scroll/validation labels); backend stale/preservation tests | No browser E2E, navigation, responsive or visual regression automation. |
+| GUI-03 Presentation | `tests/test_app_presentation.py` (incl. CD-01 `test_sidecar_branding_persists_when_document_update_fails`), `tests/test_app_file_policy.py` sidecar/font containment, font/upload/dialog tests in `tests/test_app_api.py`, `frontend/scripts/presentationDraft.checks.ts` (`check:presentation-draft`) | Draft, sidecar branding partial-failure service recovery, containment, font upload and contrast logic covered; React partial-success reconciliation/visual layout/pickers manual. |
+| GUI-04 Verification | `tests/test_app_verification.py` (incl. CD-02 cross-project isolation/switch/same-name tests), `tests/test_app_jobs.py`, `frontend/scripts/verificationPresentation.checks.ts` (`check:verification-presentation`, incl. identity/poll guards) and source guards in `check-verification-presentation.mjs` | Service/job/read-back, project-scoped active-job read model and presentation/identity helpers covered; React matrix/detail/project-switch UI manual. |
+| GUI-05 Render & Export Studio (implemented) | `tests/test_app_render.py` (preflight, lifecycle/stages/capture, fresh dirs, manifests/atomic writes, failures/incomplete, saved-hash staleness, artifacts/range/streaming/security, open-folder, output-root links), `tests/test_app_file_policy.py`, `tests/test_app_jobs.py`, `frontend/scripts/exportPresentation.checks.ts` (`check:export-presentation`, incl. CD-03 neutral copy) | Backend/API and pure-helper coverage strong; tests use injected/fake runners/clients; React UI, real FFmpeg/Playwright render, packaged WebView2 playback and native Explorer remain manual/runtime-unverified. |
+| GUI file/dialog foundation | `tests/test_app_dialogs.py` (typed outcomes, cancel/failure, single-flight, injected dispatcher, WinForms marshalling/filter), `tests/test_app_file_policy.py` (sidecar/font/output containment and link/traversal rejection), `tests/test_app_api.py` dialog/font endpoint tests, `frontend/scripts/dialogRequests.checks.ts` (`check:dialog-requests`) | Implements the audit's "GUI File/Dialog Foundation — Slice 1" P1 work (`72f2a52`, follow-up `05c1ac5`); no literal `GUI-File-01`/`GUI-File-02` IDs exist in repository docs. Packaged native pickers remain unverified (L-09). |
+| GUI-06–07 *(planned)* | No GUI-level tests exist. Engine-level suites exist (`test_narration*.py`, `test_recording.py`, `test_candidates.py`, `test_workflow_generation.py`, `test_audio.py`, `test_tts_*.py`) | Not GUI acceptance; add GUI job/API/UI tests per slice when implemented. |
+| Cross-GUI / UX | Shared pure helpers (draft/status/scroll/validation/export/dialog labels; verification identity guards); backend stale/preservation/saved-hash tests; CD-01/02 remediation tests | No browser E2E, React DOM, navigation, responsive, visual or native-runtime automation. |
 
 ### 12.4 Missing automation (not implemented in this task)
 
-1. **No browser/UI runtime tests** — there is no Playwright/WebView2 test harness in `frontend/`; frontend check scripts run pure TypeScript modules under Node. All visual, navigation, dirty-guard, responsive and native-picker checks remain manual unless future automation is added.
-2. **Dirty guards, breadcrumbs, modals/navigation** — untested automatically (cases GUI01-QA-08, GUI02-QA-05, GUI03-QA-08/09 UI, GUI04-QA-04/06 UI, XGUI-QA-02/04, UX-QA-01/03/04/06).
-3. **Verification UI detail/evidence rendering** — service and helper wording tested, but React matrix/detail layout and the absence of override controls are manual.
-4. **Planned GUI-05–07 acceptance** — no automation exists yet; add per-slice tests as described in GUI-02 recon §15 and §17.1 (job lifecycles, artifact containment/CSP, stage callbacks, script/approval routes, candidate persistence, generation routes).
-5. **Packaged Windows checks** — native file/folder/font dialogs, WebView2 H.264/AAC playback (future GUI-05) and packaged app launch require explicit manual execution.
+1. **No browser/React/WebView2 runtime tests** — there is no Playwright/Vitest/React Testing Library/WebView2 test harness in `frontend/`; frontend check scripts run pure TypeScript modules under Node, with source-text regression guards in some `.mjs` wrappers. They do not render React, drive a browser, open native dialogs or execute real FFmpeg/Playwright jobs. All visual, navigation, dirty-guard, responsive, project-switch UI and native-runtime checks remain manual unless future automation is added (L-01).
+2. **Dirty guards, breadcrumbs, modals/navigation** — untested automatically (cases GUI01-QA-08, GUI02-QA-05, GUI03-QA-08/09 UI, GUI04-QA-04/06 UI, XGUI-QA-02/04, UX-QA-01/03/04/06); native window close/`beforeunload` is runtime-unverified (R-01).
+3. **Frontend remediation branches and cross-project UI** — CD-01 partial-success reconciliation/message (`PresentationEditor.tsx`) has backend partial-failure coverage but no React/pure-TS test; CD-02 has backend isolation tests and pure identity/poll guards, but rendered project-switch UI/in-flight polling is manual; CD-03 neutral copy is pure-checked, while cross-project render read-model API coverage is absent (audit M-04) and UI state is manual (R-06).
+4. **Verification UI detail/evidence rendering** — service and helper wording tested, but React matrix/detail layout and the absence of override controls are manual; text-only evidence capability remains L-02.
+5. **Real engine and environment runs** — `tests/test_app_render.py` and `tests/test_app_verification.py` predominantly use injected/fake runners; real Playwright verification, real FFmpeg/browser render (including silent/audio variants), real output-fact/artifact comparisons and real Windows preflight environment/retry remain runtime-unverified (R-03, R-04, R-14).
+6. **Packaged Windows checks** — native folder/YAML/font pickers (L-09, R-02), WebView2 H.264/AAC playback/artifact views/downloads and Explorer open-folder behavior (R-13), packaged app launch/boot recovery, and closing/restarting the desktop app during an active verification/render job (R-05; L-13, L-14) require explicit manual execution.
+7. **Planned GUI-06–07 acceptance** — no automation exists yet; add per-slice tests (script/approval routes, synthesis/import/playback, timeline from real plan data, recording worker/session console, candidate persistence, project generation routes) when those workspaces land.
 
 ### 12.5 Recommended Master QA execution order (after GUI-07)
 
-1. **Refine planned sections:** convert GUI-05–07 cases from provisional to implemented expectations, update classifications/evidence, remove the planned banners, and update counts in §12.1.
-2. **Automated focused pass:** run each affected pytest file and frontend check script, recording command/test node IDs against automated cases. Do not re-run the full backend suite for every milestone; a full suite may be reserved for final release if desired.
-3. **Integrated/manual pass on a packaged Windows build:** execute C/B cases area by area (shell/lifecycle → Workflow → Presentation → Verification → GUI-05–07 → cross-GUI → UX), capturing evidence in an execution log.
+1. **Refine remaining planned sections:** when GUI-06/07 land, convert their cases from provisional to implemented expectations, update classifications/evidence, remove the planned banners and update counts in §12.1. (GUI-05 was reconciled in v1.1 and must not be reverted to provisional.)
+2. **Automated focused pass:** run each affected pytest file and frontend check script (including `check:export-presentation` and `check:dialog-requests`), recording command/test node IDs against automated cases. Do not re-run the full backend suite for every milestone; a full suite may be reserved for final release if desired.
+3. **Integrated/manual pass on a packaged Windows build:** execute C/B cases area by area (shell/lifecycle + native pickers → Workflow → Presentation incl. CD-01 → Verification incl. CD-02 → Export incl. CD-03, real render/facts/artifacts/playback/open-folder → cross-GUI → UX → mid-job shutdown/restart), capturing evidence in an execution log.
 4. **Defect triage:** log failures in §14 defect register, fix/retest, record waiver/limitation decisions.
 5. **Final review and sign-off:** verify all cases have statuses/evidence, confirm counts, and complete §15 sign-off.
 
@@ -1025,18 +1105,20 @@ These are not failures of this unexecuted checklist; they are current implementa
 
 | ID | Limitation / gap | Affected cases / notes |
 |---|---|---|
-| L-01 | No automated browser/E2E UI test suite; frontend checks cover pure TS logic only. | Broad manual/integration burden; see §12.4. |
+| L-01 | No automated browser/E2E/WebView2 UI test suite; frontend checks cover pure TS logic plus some source-text regression guards only. | Broad manual/integration burden; see §12.4. |
 | L-02 | Verification evidence is text-only; no artifact endpoint/media viewer, so keyframes/events cannot be opened directly. Architecture increment B2 not implemented. | GUI04-QA-04. Decide whether text-only evidence is accepted for GUI-04 or requires a follow-up. |
 | L-03 | Verification runs cannot be cancelled (no cooperative cancel hook in `verify_project`); concurrent runs refused. | GUI04-QA-08. UI intentionally offers no cancel. |
-| L-04 | App-level dirty guard currently covers Workflow and Presentation Editors only. | GUI01-QA-08, XGUI-QA-04. Future GUI-05–07 editors must add their dirty state. |
+| L-04 | App-level dirty guard covers Workflow and Presentation Editors only; Export Workspace is read-only. | GUI01-QA-08, XGUI-QA-04. Future GUI-06/07 editors must add their dirty state. |
 | L-05 | Workflow Editor edits existing steps only; no add/delete/reorder step controls yet ("Steps can be added in a later editing step"). Architecture recon had proposed structural edits. | GUI02-QA-06. Requires product scope decision. |
 | L-06 | No rendered video/frame preview in Presentation Editor; timeline shows authored holds only; branding preview is CSS swatch using browser fonts, not a rendered frame, and does not load uploaded font file. | GUI03-QA-08, GUI03-QA-07. |
 | L-07 | Custom font upload copies immediately into project `fonts/`; reverting editor removes YAML reference but does not delete copied file (by design to avoid shared-copy loss). | GUI03-QA-06. |
-| L-08 | Disabled/upcoming sections display stale "Not available in GUI-1" wording; section copy should be updated as milestones land. | GUI01-QA-05, UX-QA-06. |
-| L-09 | Native file/folder/font pickers must be verified in packaged Windows app; direct Python dev launch picker behavior not verified (per GUI-03 report). | GUI01-QA-02, GUI01-QA-03, GUI03-QA-06. |
-| L-10 | GUI-05 Render / Export, GUI-06 Narration Studio and GUI-07 Recording Studio are not implemented; sections disabled and all their checklist cases provisional. | Sections 7–9. |
+| L-08 | Remaining upcoming sections (Recording Studio, Narration Studio), Upcoming panels and Overview still display stale wording ("Not available in GUI-1", "only project management is enabled in this milestone", "studio is being assembled", "next milestones"); section copy should be updated as milestones land. Export is enabled in the shell. | GUI01-QA-05, UX-QA-06. No code change in this checklist pass. |
+| L-09 | Native file/folder/font pickers must be verified in a packaged Windows app; direct Python dev launch picker behavior is unverified. The file/dialog foundation (typed outcomes, single-flight, injected UI-thread dispatcher) is covered by unit tests only. | GUI01-QA-02, GUI01-QA-03, GUI03-QA-06; R-02. |
+| L-10 | **Reconciled v1.1 (kept for traceability):** GUI-05 Render / Export Studio is implemented as the Export Workspace (Section 7 finalized). GUI-06 Narration Studio and GUI-07 Recording Studio remain unimplemented; Sections 8–9 are provisional. | Sections 7–9; audit L-10 documentation note resolved here. |
 | L-11 | No dedicated GUI-04 implementation/acceptance report under `docs/milestones/`; verification behavior is documented via code, tests and architecture/M2.8 records. | Section 6 evidence trace; consider adding report during final QA. |
 | L-12 | Verification report discovery honors `output/verification/` and its direct run subdirectories only; reports elsewhere (e.g. CLI default relative to another working directory) are not auto-discovered and the UI says so. | GUI04-QA-01/07. |
+| L-13 | Render jobs cannot be cancelled (no cooperative engine hook); UI offers no cancel/percentage/ETA. Closing the app mid-render interrupts the daemon worker and leaves a non-reusable partial run directory that is ignored or reported as incomplete/failed, never as success. | GUI05-QA-02/04, GUI05-QA-06, XGUI-QA-01, R-04, R-05. User must start a fresh run after restart. |
+| L-14 | Jobs are in-memory and worker threads are daemons; application shutdown does not cancel/join active verification or render jobs and restart has no active-job resume. | GUI04-QA-08, GUI05-QA-02, XGUI-QA-04, R-05. Closing during an active job loses tracking; no project-file corruption expected, partial run dirs may remain. |
 
 ---
 
@@ -1074,13 +1156,13 @@ Severity guidance:
 
 ## 15. Final sign-off
 
-Sign-off is **pending** until the full checklist is executed on a release build after GUI-07 implementation.
+Sign-off is **pending** until the full checklist is executed on a release build after GUI-07 implementation. This v1.1 revision reconciles documentation only; it is not an execution pass.
 
 | Item | Result |
 |---|---|
 | Build / commit accepted | |
-| Total cases | 57 (to be updated if planned sections refined) |
-| Passed / Failed / Blocked / Not Run / Planned | Pending |
+| Total cases | 60 (57 retained + 3 dedicated CD-01/02/03 cases) |
+| Passed / Failed / Blocked / Not Run / Planned | Pending (currently 60 Planned) |
 | Open blocker defects | Pending |
 | Open major defects | Pending |
 | Accepted limitations/waivers (IDs) | Pending |
@@ -1088,20 +1170,27 @@ Sign-off is **pending** until the full checklist is executed on a release build 
 | QA executor / date | |
 | Product owner / release approver / date | |
 
-**Decision rule:** GO requires zero open blocker/major defects unless explicitly waived and recorded above, all executed cases with recorded evidence, and explicit acceptance of known limitations (at minimum L-01 through L-12 as applicable). Any case still `Planned`, `Not Run` or `Blocked` must be listed as an exception with rationale.
+**Decision rule:** GO requires zero open blocker/major defects unless explicitly waived and recorded above, all executed cases with recorded evidence, and explicit acceptance of known limitations (at minimum L-01 through L-14 as applicable). Any case still `Planned`, `Not Run` or `Blocked` must be listed as an exception with rationale.
 
 ---
 
 ## 16. Maintenance rules
 
-1. **Keep retrospective sections stable.** GUI-01–04 cases are grounded in current implementation. Modify/retire a case only when implementation or product requirements change, and record the reason in the change log.
-2. **Refine planned sections after implementation.** When GUI-05, GUI-06 or GUI-07 lands, replace the `PLANNED — TO BE REFINED AFTER IMPLEMENTATION` banner, refine provisional expectations/classifications against the actual implementation, add real evidence references, and update limitation L-10.
-3. **Unique, stable IDs.** IDs (`GUI01-QA-01` … `GUI07-QA-04`, `XGUI-QA-01` … `XGUI-QA-05`, `UX-QA-01` … `UX-QA-06`) are never reused or renumbered. Retire with a note if a case no longer applies.
+1. **Keep implemented sections stable.** GUI-01–05 cases are grounded in current implementation. Modify/retire a case only when implementation or product requirements change, and record the reason in the change log.
+2. **Refine remaining planned sections after implementation.** When GUI-06 or GUI-07 lands, replace the `PLANNED — TO BE REFINED AFTER IMPLEMENTATION` banner, refine provisional expectations/classifications against the actual implementation, add real evidence references, and update limitation L-10.
+3. **Unique, stable IDs.** IDs (`GUI01-QA-01` … `GUI01-QA-08`, `GUI02-QA-01` … `GUI02-QA-08`, `GUI03-QA-01` … `GUI03-QA-10`, `GUI04-QA-01` … `GUI04-QA-09`, `GUI05-QA-01` … `GUI05-QA-06`, `GUI06-QA-01` … `GUI06-QA-04`, `GUI07-QA-01` … `GUI07-QA-04`, `XGUI-QA-01` … `XGUI-QA-05`, `UX-QA-01` … `UX-QA-06`) are never reused or renumbered. Retire with a note if a case no longer applies.
 4. **Avoid duplicate checks.** If new automation fully covers a case, update its evidence/classification rather than adding a duplicate case. Add cases only for distinct user-visible risks or journeys.
 5. **Never assert success without evidence.** Only set `Passed` with recorded build/evidence; use `Failed`/`Blocked` with defect/blocker records; do not mark planned/unimplemented capabilities passed.
 6. **Update the summary counts.** Whenever cases/classifications/statuses change, update §12 tables and sign-off totals.
 7. **Focused execution per milestone.** Reuse the focused test commands in §2.4; avoid running the exhaustive backend suite at every milestone. Reserve full-checklist execution (and optional full-suite release validation) for the final acceptance pass.
 8. **Keep this document documentation-only.** Do not add app code, tests, fixtures or sandbox projects as part of checklist maintenance; if acceptance execution creates temporary disposable projects, keep them outside the repository and record only sanitized evidence paths.
+
+### 16.1 Change history
+
+| Date | Task | Version | Scope |
+|---|---|---|---|
+| 2027-01-01 | GUI-QA-02 | 1.1 | Documentation-only reconciliation of the checklist against implemented GUI-01–05, the Export Workspace (GUI-05) and the Cross-GUI Lifecycle Audit remediation. Removes GUI-05 provisional/PLANNED status; finalizes GUI-05 cases and evidence references; adds dedicated CD-01 (`GUI03-QA-10`), CD-02 (`GUI04-QA-09`) and CD-03 (`GUI05-QA-06`) cases; refines XGUI/UX coverage and automation/limitation notes; reconciles file/dialog foundation status and L-10; recalculates counts (57→60 cases, all `Planned`). No app code, tests, build, commit or execution pass. |
+| 2026-12-31 | Initial release | 1.0 | Baseline consolidated acceptance checklist for GUI-01–07 with provisional planned sections (57 cases, all `Planned`). |
 
 ---
 

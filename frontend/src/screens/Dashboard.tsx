@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { AppInfo, RecentProject } from "../types";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon, type IconName } from "../icons";
 import {
   filterRecentProjects,
@@ -10,10 +11,12 @@ interface Props {
   info: AppInfo | null;
   recent: RecentProject[];
   onCreate: () => void;
+  onRemoveRecent: (path: string) => Promise<void>;
   onOpenPath: (path: string) => Promise<void>;
   onPickProject: () => Promise<void>;
   onRefreshRecent: () => void;
   busy: boolean;
+  pickingProject: boolean;
   actionError: string | null;
   onDismissError: () => void;
 }
@@ -59,13 +62,16 @@ export function Dashboard({
   info,
   recent,
   onCreate,
+  onRemoveRecent,
   onOpenPath,
   onPickProject,
   onRefreshRecent,
   busy,
+  pickingProject,
   actionError,
   onDismissError,
 }: Props) {
+  const [removing, setRemoving] = useState<RecentProject | null>(null);
   const [query, setQuery] = useState("");
   const [availability, setAvailability] =
     useState<ProjectAvailabilityFilter>("all");
@@ -86,7 +92,7 @@ export function Dashboard({
           <div className="alert alert-error" role="alert">
             <Icon name="alert" size={18} />
             <div className="alert-body">
-              <strong>Could not open the project</strong>
+              <strong>Project notice</strong>
               <span>{actionError}</span>
             </div>
             <button className="icon-btn" onClick={onDismissError} aria-label="Dismiss error">
@@ -115,7 +121,7 @@ export function Dashboard({
               </button>
               <button className="btn btn-ghost" onClick={() => void onPickProject()} disabled={busy}>
                 <Icon name="folder" size={17} />
-                Open project
+                {pickingProject ? "Opening..." : "Open project"}
               </button>
             </div>
           </div>
@@ -145,7 +151,7 @@ export function Dashboard({
                 <span className="card-kicker">Library</span>
                 <h2>Recent projects</h2>
               </div>
-              <button className="icon-btn" onClick={onRefreshRecent} aria-label="Refresh recent projects" title="Refresh">
+              <button className="icon-btn" onClick={onRefreshRecent} disabled={busy} aria-label="Refresh recent projects" title="Refresh">
                 <Icon name="refresh" size={16} />
               </button>
             </div>
@@ -179,11 +185,11 @@ export function Dashboard({
                     onChange={(event) =>
                       setAvailability(event.target.value as ProjectAvailabilityFilter)
                     }
-                    aria-label="Filter recent projects by folder availability"
+                    aria-label="Filter recent projects by availability"
                   >
                     <option value="all">All projects</option>
-                    <option value="available">Available folders</option>
-                    <option value="missing">Missing folders</option>
+                    <option value="available">Available projects</option>
+                    <option value="missing">Unavailable projects</option>
                   </select>
                 </div>
                 <div className="recent-library-meta">
@@ -228,12 +234,12 @@ export function Dashboard({
             ) : (
               <ul className="recent-list scroll-collection">
                 {filtered.map((item) => (
-                  <li key={item.path}>
+                  <li key={item.path} className="recent-entry">
                     <button
                       className="recent-row"
                       onClick={() => void onOpenPath(item.path)}
                       disabled={busy || !item.exists}
-                      title={item.exists ? item.path : "This project folder is no longer available"}
+                      title={item.path}
                     >
                       <span className="recent-avatar" aria-hidden="true">{initials(item.name)}</span>
                       <span className="recent-text">
@@ -246,12 +252,23 @@ export function Dashboard({
                             <Icon name="clock" size={12} /> {formatWhen(item.lastOpenedAt)}
                           </span>
                         ) : (
-                          <span className="chip chip-warn">Folder missing</span>
+                          <span className="chip chip-warn">Project unavailable</span>
                         )}
-                        <span className="recent-open">
-                          Open <Icon name="arrow-right" size={14} />
-                        </span>
+                        {item.exists && (
+                          <span className="recent-open">
+                            Open <Icon name="arrow-right" size={14} />
+                          </span>
+                        )}
                       </span>
+                    </button>
+                    <button
+                      className="icon-btn"
+                      disabled={busy}
+                      aria-label={`Remove ${item.name} from recent projects`}
+                      title="Remove from recent projects"
+                      onClick={() => setRemoving(item)}
+                    >
+                      <Icon name="close" size={16} />
                     </button>
                   </li>
                 ))}
@@ -278,7 +295,8 @@ export function Dashboard({
               <p>Choose a project folder or workflow YAML file with the native file picker.</p>
               <div className="action-row">
                 <button className="btn btn-quiet" onClick={() => void onPickProject()} disabled={busy}>
-                  Browse files <Icon name="folder" size={16} />
+                  {pickingProject ? "Opening..." : "Browse files"}{" "}
+                  <Icon name="folder" size={16} />
                 </button>
               </div>
             </article>
@@ -318,6 +336,19 @@ export function Dashboard({
           <span>Local-first · No account, no cloud, no API keys</span>
         </footer>
       </main>
+      {removing && (
+        <ConfirmDialog
+          title="Remove from recent projects?"
+          body={`Remove ${removing.name} from this list? Your files will stay on disk. ${removing.path}`}
+          confirmLabel="Remove from list"
+          cancelLabel="Cancel"
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            setRemoving(null);
+            void onRemoveRecent(removing.path);
+          }}
+        />
+      )}
     </div>
   );
 }

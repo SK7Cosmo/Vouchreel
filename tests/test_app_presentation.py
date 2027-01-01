@@ -503,6 +503,98 @@ workflow:
     assert Path(project.branding.font_file).name == "brand.ttf"
 
 
+def test_sidecar_branding_persists_when_document_update_fails(tmp_path):
+    """CD-01: sidecar branding write succeeds, document write fails.
+
+    The sidecar changes must persist even when the subsequent project-document
+    update is refused as stale. Retrying with the current sidecar sha must
+    succeed, and a subsequent document update with the current sha must also
+    succeed.
+    """
+    root = tmp_path / "Sidecar Studio"
+    root.mkdir()
+    sidecar = root / "branding.yaml"
+    sidecar.write_text(
+        'name: Sidecar Studio\naccent: "#ABCDEF"\n',
+        encoding="utf-8",
+    )
+    (root / "workflow.yaml").write_text(
+        """\
+url: sample/index.html
+branding: branding.yaml
+opening:
+  title: Hello
+  subtitle: World
+  duration: 4
+closing:
+  title: Bye
+  subtitle: Now
+  duration: 5
+workflow:
+  - action: wait
+    caption: Wait
+""",
+        encoding="utf-8",
+    )
+    service = ProjectService(recent_path=tmp_path / "state" / "recent.json")
+    service.open_project(root)
+    document = service.current_document()
+    sidecar_sha = document["brandingSource"]["sha256"]
+    doc_sha = document["sha256"]
+
+    # Branding write succeeds; sidecar is persisted.
+    updated = service.update_branding(
+        {"accent": "#112233", "name": "Edited Studio"},
+        doc_sha,
+        sidecar_sha,
+    )
+    assert updated["brandingSource"]["sha256"] != sidecar_sha
+    raw_sidecar = yaml.safe_load(sidecar.read_text(encoding="utf-8"))
+    assert raw_sidecar["accent"] == "#112233"
+    assert raw_sidecar["name"] == "Edited Studio"
+
+    # Modify the project YAML on disk so the document update goes stale.
+    project_yaml_before = (root / "workflow.yaml").read_text(encoding="utf-8")
+    import copy as _copy
+    source = _copy.deepcopy(document["source"])
+    source["opening"] = {**source.get("opening", {}), "title": "Changed"}
+    (root / "workflow.yaml").write_text(
+        yaml.safe_dump(source, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    try:
+        service.update_document({"opening": {"title": "Changed"}}, doc_sha)
+        raise AssertionError("expected stale_document conflict")
+    except ConflictError as error:
+        assert error.code == "stale_document"
+
+    # Sidecar changes persist despite the document update failure.
+    raw_sidecar_after = yaml.safe_load(sidecar.read_text(encoding="utf-8"))
+    assert raw_sidecar_after["accent"] == "#112233"
+    assert raw_sidecar_after["name"] == "Edited Studio"
+
+    # Project YAML still reflects the external modification; the failed
+    # update_document did not roll it back or write anything.
+    assert (root / "workflow.yaml").read_text(encoding="utf-8") != project_yaml_before
+
+    # Retry branding with the new (current) sidecar sha: idempotent, succeeds.
+    current = service.current_document()
+    updated_again = service.update_branding(
+        {"accent": "#112233", "name": "Edited Studio"},
+        current["sha256"],
+        current["brandingSource"]["sha256"],
+    )
+    assert updated_again["brandingSource"]["sha256"] == current["brandingSource"]["sha256"]
+
+    # Document update with the current sha now succeeds.
+    updated_doc = service.update_document(
+        {"opening": {"title": "Changed"}},
+        current["sha256"],
+    )
+    assert updated_doc["sha256"] != current["sha256"]
+    assert (root / "workflow.yaml").read_text(encoding="utf-8") != project_yaml_before
+
+
 def test_callout_persistence_is_consumed_by_annotation_timing(service, project_dir):
     document = service.current_document()
     workflow = copy.deepcopy(document["source"]["workflow"])
@@ -692,7 +784,19 @@ def test_font_upload_copies_valid_font_and_avoids_duplicate_names(service, proje
     project = load_project(project_dir / "workflow.yaml")
     assert Path(project.branding.font_file).resolve() == copied.resolve()
     assert Path(project.branding.font_file).is_absolute()
-    assert render_font(project.branding, 20) is not None
+    for bold in (False, True):
+        assert Path(render_font(project.branding, 20, bold).path) == copied.resolve()
+
+    service.close_project()
+    service.open_project(project_dir)
+    reopened = service.current_document()
+    assert reopened["project"]["branding"]["fontFile"] == relative
+    replaced = service.update_branding({"font_file": duplicate["path"]}, reopened["sha256"])
+    assert replaced["project"]["branding"]["fontFile"] == duplicate["path"]
+    assert copied.read_bytes() == original
+    assert Path(render_font(load_project(project_dir / "workflow.yaml").branding, 20).path) == (
+        project_dir / duplicate["path"]
+    ).resolve()
 
 
 def test_font_upload_rejects_invalid_files_and_missing_project(service, project_dir, tmp_path):

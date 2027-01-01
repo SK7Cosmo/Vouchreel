@@ -278,25 +278,24 @@ def starter_project_document(name: str) -> dict[str, Any]:
 def create_project_file(destination: str | Path, name: str) -> Path:
     """Create a new project directory and starter workflow YAML."""
     root = Path(destination)
-    if root.exists():
-        raise ConflictError(
-            f"destination already exists: {root}", code="destination_exists"
-        )
     try:
-        root.mkdir(parents=True, exist_ok=False)
+        # Create only the requested child. Never recreate a vanished parent.
+        root.mkdir()
     except FileExistsError as error:
         raise ConflictError(
             f"destination already exists: {root}", code="destination_exists"
         ) from error
+    except PermissionError:
+        raise
     except OSError as error:
         raise AppError(
             f"could not create the project folder: {error}",
             code="project_create_error",
             status=500,
         ) from error
-    document = starter_project_document(name)
     target = root / PROJECT_FILENAME
     try:
+        document = starter_project_document(name)
         validate_project_document(document, root)
         atomic_write_text(target, dump_project_document(document))
     except Exception:

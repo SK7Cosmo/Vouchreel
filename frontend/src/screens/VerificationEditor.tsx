@@ -18,6 +18,8 @@ import {
   statusChipClass,
   statusLabel,
   stepOutcomeMessage,
+  verificationPollIsCurrent,
+  type VerificationRequestIdentity,
 } from "./verificationPresentation";
 
 /**
@@ -32,6 +34,7 @@ import {
 
 interface VerificationEditorProps {
   projectName: string;
+  projectPath: string;
   projectStepCount: number;
   onOpenWorkflowStep?: (step: number) => void;
 }
@@ -79,6 +82,7 @@ function EventRefList({ refs }: { refs: VerificationEventRef[] }) {
 
 export function VerificationEditor({
   projectName,
+  projectPath,
   projectStepCount,
   onOpenWorkflowStep,
 }: VerificationEditorProps) {
@@ -87,7 +91,36 @@ export function VerificationEditor({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [runningJob, setRunningJob] = useState<JobSummary | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
+  // Reset previous-project state during render so the prior report/job can
+  // never be displayed for even one frame while the new project loads.
+  const [stateProjectPath, setStateProjectPath] = useState(projectPath);
+  if (stateProjectPath !== projectPath) {
+    setStateProjectPath(projectPath);
+    setLatest(null);
+    setLoadError(null);
+    setRunningJob(null);
+    setRunError(null);
+    setLoading(true);
+  }
   const pollTimer = useRef<number | null>(null);
+  const loadRequestId = useRef(0);
+  // Active project identity: the unique path plus a generation that advances
+  // on every projectPath change. Incremented during render so any in-flight
+  // response is invalidated as soon as the prop changes, even for an A -> B -> A
+  // round trip where the path returns to its earlier value.
+  const activeIdentity = useRef<VerificationRequestIdentity>({
+    projectPath,
+    generation: 0,
+  });
+  if (activeIdentity.current.projectPath !== projectPath) {
+    activeIdentity.current = {
+      projectPath,
+      generation: activeIdentity.current.generation + 1,
+    };
+  }
+  // The project path that owns the currently tracked running job. A job from
+  // an earlier project must never be polled or applied after a switch.
+  const runningJobProjectPath = useRef<string | null>(null);
 
   const stopPolling = useCallback(() => {
     if (pollTimer.current !== null) {
@@ -96,48 +129,79 @@ export function VerificationEditor({
     }
   }, []);
 
+  const applyRunningJob = useCallback(
+    (job: JobSummary | null, path: string) => {
+      runningJobProjectPath.current = job ? path : null;
+      setRunningJob(job);
+    },
+    [],
+  );
+
   const load = useCallback(async () => {
+    const loadIdentity = activeIdentity.current;
+    const requestId = ++loadRequestId.current;
     setLoading(true);
     setLoadError(null);
     try {
-      const [result, jobs] = await Promise.all([api.verification(), api.jobs()]);
+      const result = await api.verification();
+      if (requestId !== loadRequestId.current) return;
+      if (!verificationPollIsCurrent(loadIdentity, activeIdentity.current)) return;
       setLatest(result.verification);
-      const active = jobs.jobs.find(
-        (job) =>
-          job.kind === "verification" &&
-          (job.state === "pending" || job.state === "running"),
-      );
-      if (active) setRunningJob(active);
+      const active = result.verification.activeJob;
+      if (active) applyRunningJob(active, loadIdentity.projectPath);
+      else applyRunningJob(null, loadIdentity.projectPath);
     } catch (error) {
+      if (requestId !== loadRequestId.current) return;
+      if (!verificationPollIsCurrent(loadIdentity, activeIdentity.current)) return;
       setLoadError(errorMessage(error));
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) setLoading(false);
     }
-  }, []);
+  }, [applyRunningJob]);
 
+  // Re-fetch verification state whenever the project changes so the active
+  // job is never attributed to a different project after a project switch.
+  // projectPath (not projectName) is used as the identity because two
+  // distinct projects may share the same display name. Previous-project
+  // report and job state is cleared immediately before the new load starts.
   useEffect(() => {
+    stopPolling();
+    runningJobProjectPath.current = null;
+    setLatest(null);
+    setLoadError(null);
+    setRunningJob(null);
+    setRunError(null);
+    setLoading(true);
     void load();
     return stopPolling;
-  }, [load, stopPolling]);
+  }, [load, stopPolling, projectPath]);
 
   // Poll the tracked job until the engine run reaches a terminal state.
   useEffect(() => {
     if (!runningJob) return;
     if (runningJob.state !== "pending" && runningJob.state !== "running") return;
+    const pollProjectPath = projectPath;
+    if (runningJobProjectPath.current !== pollProjectPath) return;
+    const pollIdentity = activeIdentity.current;
     stopPolling();
     const jobId = runningJob.id;
     pollTimer.current = window.setInterval(() => {
       void (async () => {
         try {
           const { job } = await api.job(jobId);
+          // Discard responses that arrived after the project identity
+          // changed: an old poll must not update job/error state or trigger
+          // a refresh that could overwrite the new project's state.
+          if (!verificationPollIsCurrent(pollIdentity, activeIdentity.current)) return;
+          if (runningJobProjectPath.current !== pollProjectPath) return;
           if (job.state === "succeeded") {
             stopPolling();
-            setRunningJob(null);
+            applyRunningJob(null, pollProjectPath);
             setRunError(null);
             await load();
           } else if (job.state === "failed" || job.state === "cancelled") {
             stopPolling();
-            setRunningJob(null);
+            applyRunningJob(null, pollProjectPath);
             setRunError(
               job.error?.message ||
                 job.message ||
@@ -145,7 +209,7 @@ export function VerificationEditor({
             );
             await load();
           } else {
-            setRunningJob(job);
+            applyRunningJob(job, pollProjectPath);
           }
         } catch {
           /* transient poll failure: keep the last known job state */
@@ -154,17 +218,20 @@ export function VerificationEditor({
     }, 1500);
     return stopPolling;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runningJob?.id]);
+  }, [runningJob?.id, projectPath]);
 
   const startRun = async () => {
+    const startIdentity = activeIdentity.current;
     setRunError(null);
     try {
       const { job } = await api.runVerification();
-      setRunningJob(job);
+      if (!verificationPollIsCurrent(startIdentity, activeIdentity.current)) return;
+      applyRunningJob(job, startIdentity.projectPath);
     } catch (error) {
+      if (!verificationPollIsCurrent(startIdentity, activeIdentity.current)) return;
       setRunError(
         error instanceof ApiError && error.code === "verification_already_running"
-          ? "A verification run is already in progress for this project."
+          ? "A verification run is already in progress. Wait for it to finish before starting another."
           : errorMessage(error),
       );
     }

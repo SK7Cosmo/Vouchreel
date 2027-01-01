@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { api, ApiError, errorMessage } from "../api";
+import { DialogRequestGate, resolveDialogOutcome } from "../dialogRequest";
 import type { WorkflowDocument } from "../types";
 import { Icon } from "../icons";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -144,6 +145,7 @@ type SaveFailureKind =
   | "invalid_project"
   | "invalid_request"
   | "no_project"
+  | "partial_success"
   | "other";
 
 interface SaveFailure {
@@ -285,6 +287,7 @@ export function PresentationEditor({
     [draft],
   );
   const staleDocument = saveFailure?.kind === "stale_document";
+  const partialSuccess = saveFailure?.kind === "partial_success";
 
   const applyDocument = useCallback((nextDocument: WorkflowDocument | null) => {
     if (!nextDocument) {
@@ -462,6 +465,8 @@ export function PresentationEditor({
     setSaving(true);
     setSaveFailure(null);
     setBackendIssues([]);
+    let saved: WorkflowDocument = doc;
+    let brandingSucceeded = false;
     try {
       const { patch } = serializeDraft(doc.source, draft, baseline);
       const sidecar = brandingIsSidecar(doc.source);
@@ -476,7 +481,6 @@ export function PresentationEditor({
       const selectedPosition = draft.scenes.findIndex(
         (scene) => scene.key === selectedKey,
       );
-      let saved = doc;
       if (sidecar && Object.keys(brandingPatch).length > 0) {
         const brandingResult = await api.updateBranding(
           brandingPatch,
@@ -484,6 +488,7 @@ export function PresentationEditor({
           doc.brandingSource?.sha256 ?? undefined,
         );
         saved = brandingResult.document;
+        brandingSucceeded = true;
       }
       if (Object.keys(patch).length > 0) {
         const result = await api.updateDocument(patch, saved.sha256);
@@ -502,9 +507,23 @@ export function PresentationEditor({
       setSelectedKey(next.scenes[nextIndex]?.key ?? 1);
       onSaved?.();
     } catch (error) {
-      const { failure, issues: serverIssues } = classifySaveError(error);
-      setSaveFailure(failure);
-      setBackendIssues(serverIssues);
+      // If the sidecar write succeeded but the document write failed, reconcile
+      // the editor document with the persisted sidecar so the user can retry the
+      // remaining document save without a stale-token error. The document draft
+      // edits are preserved; only the branding baseline is reconciled.
+      if (brandingSucceeded && saved !== doc) {
+        setDoc(saved);
+        setSaveFailure({
+          kind: "partial_success",
+          message:
+            "Branding was saved, but the presentation document could not be " +
+            "written. Your document edits are still pending; save again to complete.",
+        });
+      } else {
+        const { failure, issues: serverIssues } = classifySaveError(error);
+        setSaveFailure(failure);
+        setBackendIssues(serverIssues);
+      }
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -747,6 +766,12 @@ export function PresentationEditor({
                     is still intact.
                   </span>
                 )}
+              </>
+            ) : partialSuccess ? (
+              <>
+                <strong>Branding was saved, but document changes could not be written.</strong>
+                <span>{saveFailure.message}</span>
+                <span>Your draft is intact.</span>
               </>
             ) : (
               <>
@@ -2220,15 +2245,20 @@ function BrandEditor({
 }) {
   const [fontError, setFontError] = useState<string | null>(null);
   const [fontBusy, setFontBusy] = useState(false);
+  const fontGate = useRef(new DialogRequestGate()).current;
   const selection = brandingFontSelection(branding);
 
   const chooseCustomFont = async () => {
-    if (fontBusy) return;
+    if (!fontGate.begin()) return;
     setFontBusy(true);
     setFontError(null);
     try {
-      const picked = await api.chooseFont();
-      if (!picked.path) return;
+      const picked = resolveDialogOutcome(await api.chooseFont());
+      if (picked.kind === "cancelled") return;
+      if (picked.kind === "failed") {
+        setFontError(picked.message);
+        return;
+      }
       const stored = await api.uploadFont(picked.path);
       const patch: Partial<DraftBranding> = { fontFile: stored.font.path };
       if (!isSupportedFont(branding.font)) {
@@ -2238,6 +2268,7 @@ function BrandEditor({
     } catch (error) {
       setFontError(errorMessage(error));
     } finally {
+      fontGate.end();
       setFontBusy(false);
     }
   };
@@ -2354,6 +2385,7 @@ function BrandEditor({
             id={fieldElementId("branding.font")}
             className="input workflow-select"
             value={selection}
+            disabled={fontBusy}
             onChange={(event) => handleFontSelection(event.target.value)}
           >
             <option value={FONT_SELECTION_SYSTEM}>
@@ -2371,14 +2403,21 @@ function BrandEditor({
                 {branding.font} (not supported)
               </option>
             )}
-            <option value={FONT_SELECTION_CUSTOM}>Custom Font…</option>
+            <option value={FONT_SELECTION_CUSTOM}>
+              {branding.fontFile
+                ? `Custom - ${fontFileDisplayName(branding.fontFile)}`
+                : "Custom Font\u2026"}
+            </option>
           </select>
         </Field>
+        {fontError && (
+          <span className="workflow-field-error" role="alert">{fontError}</span>
+        )}
         {selection === FONT_SELECTION_CUSTOM && (
           <Field
             label="Custom font file"
             htmlFor={`${fieldElementId("branding.fontFile")}-choose`}
-            help="TTF or OTF files are validated and copied into the project's fonts/ folder. The file is used for title cards and caption sizing; ASS subtitles still request the font family name selected above."
+            help={`Save to use this file for opening and closing cards and text sizing. The live preview and ASS subtitles use the configured family (${branding.font}).`}
             errors={access.errors("branding.fontFile")}
             warning={access.warning("branding.fontFile")}
             info={access.info("branding.fontFile")}
@@ -2425,11 +2464,6 @@ function BrandEditor({
                 )}
               </div>
             </div>
-            {fontError && (
-              <span className="workflow-field-error" role="alert">
-                {fontError}
-              </span>
-            )}
           </Field>
         )}
       </form>

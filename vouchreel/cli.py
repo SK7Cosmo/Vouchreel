@@ -90,6 +90,7 @@ def render_project(
     renderer: Renderer | None = None,
     *,
     write_resolved_project: bool = False,
+    on_stage=None,
 ) -> dict:
     """Execute the capture -> render -> validate pipeline.
 
@@ -104,6 +105,12 @@ def render_project(
     """
     if isinstance(project, Path):
         project = load_project(project)
+
+    def emit_stage(stage: str) -> None:
+        if on_stage is not None:
+            on_stage(stage)
+
+    emit_stage("preflight")
 
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -127,10 +134,12 @@ def render_project(
     if capture_provider is None:
         capture_provider = PlaywrightCapture()
     if renderer is None:
-        renderer = FFmpegRenderer()
+        renderer = FFmpegRenderer() if on_stage is None else FFmpegRenderer(on_stage=on_stage)
 
+    emit_stage("capture")
     captured = capture_provider.capture(project, output)
     path = renderer.render(project, captured, output)
+    emit_stage("validate")
     evidence = validate_output(path)
     evidence["steps_passed"] = sum(e.kind == "step_passed" for e in captured.events)
     evidence["assertions_passed"] = sum(e.kind == "assertion_passed" for e in captured.events)

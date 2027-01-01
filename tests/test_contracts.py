@@ -111,17 +111,17 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Chapter,Arial,24,&H00A4D640,&H00A4D640,&H002B1C10,&H002B1C10,-1,0,0,0,100,100,1,0,1,0,0,2,120,120,120,1
-Style: Caption,Arial,32,&H00FFFFFF,&H00FFFFFF,&H002B1C10,&H002B1C10,0,0,0,0,100,100,0,0,1,0,0,2,120,120,26,1
+Style: Caption,Arial,36,&H00FFFFFF,&H00FFFFFF,&H002B1C10,&H002B1C10,0,0,0,0,100,100,0,0,1,0,0,2,120,120,16,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 0,00:00:00.00,00:00:04.75,Chapter,,0,0,72,,{\fs24}THE CHALLENGE
-Dialogue: 0,00:00:00.00,00:00:04.75,Caption,,0,0,26,,{\fs32}Open the launch plan.
-Dialogue: 0,00:00:05.50,00:00:08.50,Chapter,,0,0,72,,{\fs24}A SHARED VIEW
-Dialogue: 0,00:00:05.50,00:00:08.50,Caption,,0,0,26,,{\fs32}Focus the shared metric.
-Dialogue: 0,00:00:08.50,00:00:12.50,Chapter,,0,0,72,,{\fs24}CREATE A DELIVERABLE
-Dialogue: 0,00:00:08.50,00:00:12.50,Caption,,0,0,26,,{\fs32}Save the deliverable.
-Dialogue: 0,00:00:12.50,00:00:16.00,Chapter,,0,0,72,,{\fs24}THE WHOLE PICTURE
-Dialogue: 0,00:00:12.50,00:00:16.00,Caption,,0,0,26,,{\fs32}Review the whole plan.
+Dialogue: 0,00:00:00.00,00:00:04.75,Chapter,,0,0,63,,{\fs24}THE CHALLENGE
+Dialogue: 0,00:00:00.00,00:00:04.75,Caption,,0,0,16,,{\fs36}Open the launch plan.
+Dialogue: 0,00:00:05.50,00:00:08.50,Chapter,,0,0,63,,{\fs24}A SHARED VIEW
+Dialogue: 0,00:00:05.50,00:00:08.50,Caption,,0,0,16,,{\fs36}Focus the shared metric.
+Dialogue: 0,00:00:08.50,00:00:12.50,Chapter,,0,0,63,,{\fs24}CREATE A DELIVERABLE
+Dialogue: 0,00:00:08.50,00:00:12.50,Caption,,0,0,16,,{\fs36}Save the deliverable.
+Dialogue: 0,00:00:12.50,00:00:16.00,Chapter,,0,0,63,,{\fs24}THE WHOLE PICTURE
+Dialogue: 0,00:00:12.50,00:00:16.00,Caption,,0,0,16,,{\fs36}Review the whole plan.
 """
 
 WALKTHROUGH_SRT = """\
@@ -146,10 +146,10 @@ Review the whole plan.
 #  caption_lines, caption_height, overflow). Caption width is font-dependent
 # and deliberately not frozen.
 CAPTION_PLANS = [
-    (1, "THE CHALLENGE", 24, 72, "Open the launch plan.", 32, 1, 38.4, False),
-    (2, "A SHARED VIEW", 24, 72, "Focus the shared metric.", 32, 1, 38.4, False),
-    (3, "CREATE A DELIVERABLE", 24, 72, "Save the deliverable.", 32, 1, 38.4, False),
-    (4, "THE WHOLE PICTURE", 24, 72, "Review the whole plan.", 32, 1, 38.4, False),
+    (1, "THE CHALLENGE", 24, 63, "Open the launch plan.", 36, 1, 43.2, False),
+    (2, "A SHARED VIEW", 24, 63, "Focus the shared metric.", 36, 1, 43.2, False),
+    (3, "CREATE A DELIVERABLE", 24, 63, "Save the deliverable.", 36, 1, 43.2, False),
+    (4, "THE WHOLE PICTURE", 24, 63, "Review the whole plan.", 36, 1, 43.2, False),
 ]
 
 FRAMED_TARGETS = [
@@ -330,7 +330,7 @@ def test_caption_output_contract(tmp_path):
     assert [(scene.start, scene.end) for scene in scenes] == HELD_INTERVALS
     for plan in plans:
         assert plan.caption_width > 0
-        assert plan.chapter_margin == 72
+        assert plan.chapter_margin == 63
 
 
 def test_caption_timing_follows_scene_intervals():
@@ -368,8 +368,8 @@ def test_visual_report_structure_is_superset(tmp_path):
 def test_visual_report_values_contract(tmp_path):
     report = visual_report_fixture(tmp_path)
     assert report["viewport"] == [1600, 900]
-    assert report["composition"] == {"body": [1600, 900], "offset": [160, 12],
-                                     "scale": 1.0, "caption_band": 168}
+    assert report["composition"] == {"body": [1688, 950], "offset": [116, 8],
+                                     "scale": 1.0556, "caption_band": 122}
     assert report["story_seconds"] == 16.0
     assert report["capture_seconds"] == 16.5
     assert report["idle_seconds"] == 2.5
@@ -385,7 +385,7 @@ def test_visual_report_values_contract(tmp_path):
     assert [entry["camera"] for entry in report["scenes"]] == REPORT_CAMERAS
     assert [(entry["caption"]["size"], entry["caption"]["lines"],
              entry["caption"]["chapter_size"], entry["caption"]["overflow"])
-            for entry in report["scenes"]] == [(32, 1, 24, False)] * 4
+            for entry in report["scenes"]] == [(36, 1, 24, False)] * 4
 
 
 # ---------------------------------------------------------------------------
@@ -442,7 +442,7 @@ def test_configuration_defaults_are_frozen():
         "name": "Vouchreel", "accent": "#40D6A4", "background": "#101C2B",
         "foreground": "#FFFFFF", "font": "Arial", "font_file": None,
     }
-    assert Card(title="Title", subtitle="Subtitle").duration == 5
+    assert Card(title="Title", subtitle="Subtitle").duration == 4
     project = Project(url="file:///fixture/index.html",
                       opening=Card(title="Open", subtitle="Open"),
                       closing=Card(title="Close", subtitle="Close"),

@@ -7,12 +7,14 @@ import secrets
 from typing import Callable
 
 from .api import LocalApiServer
-from .dialogs import tk_choose_font, tk_choose_folder, tk_choose_project
+from .dialogs import DialogOutcome, DialogProvider, FileDialogService
 from .jobs import JobManager
 from .projects import ProjectService
+from .rendering import RenderService
 from .verification import VerificationService
 
 STATIC_DIRECTORY = Path(__file__).resolve().parent / "static"
+_UNSET = object()
 
 
 class Application:
@@ -30,6 +32,9 @@ class Application:
         extra_origins: tuple[str, ...] | list[str] = (),
         desktop_shell: bool = False,
         verification_runner=None,
+        render_runner=None,
+        render_preflight_runner=None,
+        render_folder_opener=None,
     ) -> None:
         self.token = secrets.token_urlsafe(32)
         self.jobs = JobManager()
@@ -37,11 +42,16 @@ class Application:
         self.verification = VerificationService(
             self.projects, self.jobs, runner=verification_runner
         )
+        self.render = RenderService(
+            self.projects,
+            self.jobs,
+            runner=render_runner,
+            preflight_runner=render_preflight_runner,
+            folder_opener=render_folder_opener,
+        )
         self.desktop_shell = desktop_shell
         self._static_dir = Path(static_dir) if static_dir is not None else STATIC_DIRECTORY
-        self._folder_dialog: Callable[[], str | None] | None = None
-        self._project_dialog: Callable[[], str | None] | None = None
-        self._font_dialog: Callable[[], str | None] | None = None
+        self.dialogs = FileDialogService()
         self.api = LocalApiServer(
             self, static_dir=self._static_dir, extra_origins=extra_origins
         )
@@ -72,25 +82,20 @@ class Application:
     def configure_dialogs(
         self,
         *,
-        folder: Callable[[], str | None] | None = None,
-        project: Callable[[], str | None] | None = None,
-        font: Callable[[], str | None] | None = None,
+        folder: DialogProvider | None = None,
+        project: DialogProvider | None = None,
+        font: DialogProvider | None = None,
+        dispatcher: Callable[[Callable[[], object]], object] | None | object = _UNSET,
     ) -> None:
-        self._folder_dialog = folder
-        self._project_dialog = project
-        self._font_dialog = font
+        self.dialogs.configure(folder=folder, project=project, font=font)
+        if dispatcher is not _UNSET:
+            self.dialogs.configure(dispatcher=dispatcher)
 
-    def choose_folder(self) -> str | None:
-        if self._folder_dialog is not None:
-            return self._folder_dialog()
-        return tk_choose_folder()
+    def choose_folder(self) -> DialogOutcome:
+        return self.dialogs.choose_folder()
 
-    def choose_project_file(self) -> str | None:
-        if self._project_dialog is not None:
-            return self._project_dialog()
-        return tk_choose_project()
+    def choose_project_file(self) -> DialogOutcome:
+        return self.dialogs.choose_project()
 
-    def choose_font_file(self) -> str | None:
-        if self._font_dialog is not None:
-            return self._font_dialog()
-        return tk_choose_font()
+    def choose_font_file(self) -> DialogOutcome:
+        return self.dialogs.choose_font()

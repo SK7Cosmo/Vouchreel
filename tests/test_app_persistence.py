@@ -121,3 +121,10 @@ def test_resolve_project_file_accepts_directory_and_rejects_missing(tmp_path):
     ).resolve()
     with pytest.raises(AppError):
         persistence.resolve_project_file(tmp_path / "missing")
+
+
+def test_create_does_not_recreate_a_disappeared_parent(tmp_path):
+    parent = tmp_path / "disconnected"
+    with pytest.raises(AppError):
+        persistence.create_project_file(parent / "Demo", "Demo")
+    assert not parent.exists()

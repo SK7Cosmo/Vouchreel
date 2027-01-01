@@ -175,6 +175,32 @@ export function assertionOutcomeMessage(
   return "No verification assertion was specified.";
 }
 
+/**
+ * Identity of a verification load/poll request. The unique project path makes
+ * same-named projects distinct; the generation invalidates in-flight requests
+ * whenever the project identity changes, even if a later switch returns to a
+ * previously active path (A -> B -> A).
+ */
+export interface VerificationRequestIdentity {
+  projectPath: string;
+  generation: number;
+}
+
+/**
+ * Whether an in-flight verification load or job poll still applies to the
+ * currently active project. Both the generation and unique project path must
+ * match: a poll started before any project switch is always stale.
+ */
+export function verificationPollIsCurrent(
+  pollIdentity: VerificationRequestIdentity,
+  activeIdentity: VerificationRequestIdentity,
+): boolean {
+  return (
+    pollIdentity.generation === activeIdentity.generation &&
+    pollIdentity.projectPath === activeIdentity.projectPath
+  );
+}
+
 /** Whether a report step can be mapped safely onto the current project. */
 export function canNavigateToWorkflowStep(
   matchesCurrentProject: boolean | null,
