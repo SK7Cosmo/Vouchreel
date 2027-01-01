@@ -284,3 +284,110 @@ export interface JobSummary {
   message: string;
   error: { code: string; message: string } | null;
 }
+
+/** Render preflight check from GET /api/projects/render/preflight. */
+export type RenderPreflightStatus = "PASS" | "WARNING" | "FAIL" | "INFO";
+
+export interface RenderPreflightCheck {
+  name: string;
+  status: RenderPreflightStatus;
+  message: string;
+  remediation: string | null;
+}
+
+export interface RenderPreflightNarration {
+  managed: boolean;
+  state: string;
+  ready: boolean;
+  reasons: string[];
+  message: string | null;
+}
+
+export interface RenderPreflight {
+  checkedAt: string;
+  projectSha256: string;
+  ready: boolean;
+  blockingCount: number;
+  warningCount: number;
+  checks: RenderPreflightCheck[];
+  narration: RenderPreflightNarration;
+}
+
+/** Live render progress from GET /api/projects/render (GUI-05.3). */
+export type RenderStage =
+  | "preflight"
+  | "capture"
+  | "compose"
+  | "encode"
+  | "validate";
+
+export interface RenderProgress {
+  jobId: string;
+  runId: string;
+  state: "active" | "completed" | "failed";
+  stage: RenderStage | null;
+  stageLabel: string | null;
+  message: string;
+  captureStep: number | null;
+  captureTotal: number | null;
+}
+
+export interface RenderArtifact {
+  key: string;
+  label: string;
+  filename: string;
+  mediaType: string;
+  kind: string;
+  path: string;
+  bytes: number;
+}
+
+export interface RenderOutput {
+  filename: string;
+  durationSeconds: number;
+  resolution: [number, number];
+  fps: number;
+  decode: string;
+  bytes: number;
+  audio: { codec: string; decode: string } | null;
+  stepsPassed: number | null;
+  assertionsPassed: number | null;
+  visual: {
+    summary: Record<string, unknown> | null;
+    warnings: string[];
+    notes: string[];
+    report: string;
+  } | null;
+}
+
+export interface RenderRun {
+  runId: string;
+  runPath: string;
+  jobId: string | null;
+  status: "succeeded" | "failed" | "incomplete";
+  projectSha256: string | null;
+  createdAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  outputPath: string | null;
+  output: RenderOutput | null;
+  error: { code: string; message: string } | null;
+  artifacts: RenderArtifact[];
+}
+
+/** Response of GET /api/projects/render. */
+export interface RenderLatest {
+  available: boolean;
+  runId: string | null;
+  runPath: string | null;
+  matchesCurrentProject: boolean | null;
+  run: RenderRun | null;
+  activeJob: JobSummary | null;
+  progress: RenderProgress | null;
+}
+
+export interface RenderStartResponse {
+  job: JobSummary;
+  runId: string;
+  runPath: string;
+}

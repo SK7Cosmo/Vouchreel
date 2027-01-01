@@ -4,6 +4,7 @@ import { Icon, type IconName } from "../icons";
 import { WorkflowEditor } from "./WorkflowEditor";
 import { PresentationEditor } from "./PresentationEditor";
 import { VerificationEditor } from "./VerificationEditor";
+import { ExportWorkspace } from "./ExportWorkspace";
 
 interface Props {
   project: ProjectDetail;
@@ -101,7 +102,7 @@ export const workspaceSections: Section[] = [
     label: "Export Workspace",
     short: "Export Workspace",
     icon: "export",
-    enabled: false,
+    enabled: true,
     eyebrow: "Ship",
     description:
       "Render the finished video, follow progress and review the validation report.",
@@ -248,6 +249,8 @@ export function Workspace({
             projectStepCount={project.stepCount}
             onOpenWorkflowStep={openWorkflowStep}
           />
+        ) : section.id === "export" ? (
+          <ExportWorkspace projectName={project.name} />
         ) : (
           <Upcoming section={section} />
         )}

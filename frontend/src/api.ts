@@ -4,6 +4,9 @@ import type {
   ProjectDetail,
   ProjectPreview,
   RecentProject,
+  RenderLatest,
+  RenderPreflight,
+  RenderStartResponse,
   StoredFont,
   VerificationLatest,
   WorkflowDocument,
@@ -103,6 +106,51 @@ async function call<T>(
   return payload as T;
 }
 
+async function fetchArtifact(
+  runId: string,
+  key: string,
+): Promise<{ blob: Blob; contentType: string }> {
+  const config = readConfig();
+  const path = `/api/projects/render/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(key)}`;
+  let response: Response;
+  try {
+    response = await fetch(`${config.base}${path}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${config.token}` },
+    });
+  } catch {
+    throw new ApiError(
+      "Vouchreel's local service is not reachable. Restart the application.",
+      "network_error",
+      0,
+    );
+  }
+  if (!response.ok) {
+    let payload: { error?: { message?: string; code?: string } } | null = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    if (response.status === 401) {
+      throw new ApiError(
+        "Vouchreel's local session could not be authenticated. Restart the application.",
+        "unauthorized",
+        401,
+      );
+    }
+    throw new ApiError(
+      payload?.error?.message || "The artifact could not be loaded.",
+      payload?.error?.code || "render_artifact_not_found",
+      response.status,
+    );
+  }
+  return {
+    blob: await response.blob(),
+    contentType: response.headers.get("Content-Type") || "",
+  };
+}
+
 export const api = {
   info: () => call<AppInfo>("/api/app/info"),
   recent: () => call<{ projects: RecentProject[] }>("/api/projects/recent"),
@@ -170,6 +218,22 @@ export const api = {
       method: "POST",
       body: {},
     }),
+  // GUI-05.4 Export Workspace: read models, explicit actions and
+  // authenticated artifact streaming (no direct API URL is set on media).
+  render: () => call<{ render: RenderLatest }>("/api/projects/render"),
+  renderPreflight: () =>
+    call<{ preflight: RenderPreflight }>("/api/projects/render/preflight"),
+  startRender: () =>
+    call<RenderStartResponse>("/api/projects/render/run", {
+      method: "POST",
+      body: {},
+    }),
+  openRenderFolder: (runId: string) =>
+    call<{ opened: boolean; runId: string }>(
+      "/api/projects/render/open-folder",
+      { method: "POST", body: { runId } },
+    ),
+  renderArtifact: (runId: string, key: string) => fetchArtifact(runId, key),
 };
 
 export function errorMessage(error: unknown): string {
