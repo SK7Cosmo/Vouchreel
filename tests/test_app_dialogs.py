@@ -275,3 +275,12 @@ def test_winforms_dispatcher_propagates_ui_action_exception():
 
     with pytest.raises(ValueError, match="dialog raised"):
         dispatcher(action)
+
+
+def test_desktop_font_filter_is_valid_for_pywebview():
+    webview = pytest.importorskip("webview.util")
+    from vouchreel.app.desktop import FONT_FILE_TYPES
+
+    assert [webview.parse_file_type(item)[1] for item in FONT_FILE_TYPES] == [
+        "*.ttf;*.otf", "*.ttf", "*.otf"
+    ]

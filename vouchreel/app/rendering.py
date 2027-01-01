@@ -1092,9 +1092,7 @@ class RenderService:
     def latest(self) -> dict[str, Any]:
         """Return the newest run for the open project and any active job."""
         with self._lock:
-            session = self._projects.current()
-            if session is None:
-                raise ConflictError("no project is open", code="no_project")
+            session = self._projects.require_current()
             project_dir = session.path.parent
             active_job = None
             progress = None
@@ -1154,9 +1152,7 @@ class RenderService:
     def preflight(self) -> dict[str, Any]:
         """Run read-only environment/narration preflight for the open project."""
         with self._preflight_lock:
-            session = self._projects.current()
-            if session is None:
-                raise ConflictError("no project is open", code="no_project")
+            session = self._projects.require_current()
             project_path = session.path
             project = _load_saved_project(project_path)
             try:
@@ -1187,9 +1183,7 @@ class RenderService:
 
     def artifact(self, run_id: str, key: str) -> ArtifactFile:
         """Resolve one allow-listed artifact inside the open project's run."""
-        session = self._projects.current()
-        if session is None:
-            raise ConflictError("no project is open", code="no_project")
+        session = self._projects.require_current()
         run_dir = _resolve_run_dir(session.path.parent, run_id)
         spec = _artifact_spec_for_key(key)
         spec_key, relative, media_type, kind, label = spec
@@ -1209,9 +1203,7 @@ class RenderService:
 
     def open_folder(self, run_id: str) -> dict[str, Any]:
         """Open a validated render run folder in the OS file manager."""
-        session = self._projects.current()
-        if session is None:
-            raise ConflictError("no project is open", code="no_project")
+        session = self._projects.require_current()
         run_dir = _resolve_run_dir(session.path.parent, run_id)
         try:
             self._folder_opener(run_dir)
@@ -1274,9 +1266,7 @@ class RenderService:
     def start_run(self) -> dict[str, Any]:
         """Start a render run for the saved project file, as a job."""
         with self._lock:
-            session = self._projects.current()
-            if session is None:
-                raise ConflictError("no project is open", code="no_project")
+            session = self._projects.require_current()
             if self._active_job() is not None:
                 raise ConflictError(
                     "a render is already in progress",

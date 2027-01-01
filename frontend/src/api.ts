@@ -155,7 +155,12 @@ async function fetchArtifact(
 export const api = {
   info: () => call<AppInfo>("/api/app/info"),
   recent: () => call<{ projects: RecentProject[] }>("/api/projects/recent"),
-  current: () => call<{ project: ProjectDetail | null }>("/api/projects/current"),
+  removeRecent: (path: string) =>
+    call<{ projects: RecentProject[] }>("/api/projects/recent/remove", {
+      method: "POST",
+      body: { path },
+    }),
+  current: () => call<{ project: ProjectDetail | null; missingPath?: string }>("/api/projects/current"),
   preview: (name: string, parent: string) =>
     call<ProjectPreview>("/api/projects/preview", {
       method: "POST",
@@ -200,13 +205,13 @@ export const api = {
       method: "POST",
       body: { path },
     }),
-  close: () => call<{ project: null }>("/api/projects/close", { method: "POST" }),
+  close: () => call<{ project: null }>("/api/projects/close", { method: "POST", body: {} }),
   chooseFolder: () =>
-    call<DialogOutcome>("/api/dialogs/folder", { method: "POST" }),
+    call<DialogOutcome>("/api/dialogs/folder", { method: "POST", body: {} }),
   chooseProject: () =>
-    call<DialogOutcome>("/api/dialogs/project", { method: "POST" }),
+    call<DialogOutcome>("/api/dialogs/project", { method: "POST", body: {} }),
   chooseFont: () =>
-    call<DialogOutcome>("/api/dialogs/font", { method: "POST" }),
+    call<DialogOutcome>("/api/dialogs/font", { method: "POST", body: {} }),
   jobs: () => call<{ jobs: JobSummary[] }>("/api/jobs"),
   job: (id: string) => call<{ job: JobSummary }>(`/api/jobs/${encodeURIComponent(id)}`),
   // Latest GUI-run (or output/verification/) verification report, verbatim.

@@ -244,7 +244,10 @@ class _Handler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/api/projects/recent":
             return {"projects": app.projects.recent()}
         if method == "GET" and path == "/api/projects/current":
-            return {"project": app.projects.current_detail()}
+            return app.projects.current_status()
+        if method == "POST" and path == "/api/projects/recent/remove":
+            app.projects.forget_recent(self._text(payload, "path"))
+            return {"projects": app.projects.recent()}
         if method == "GET" and path == "/api/projects/document":
             return {"document": app.projects.current_document()}
         if method == "POST" and path == "/api/projects/update":

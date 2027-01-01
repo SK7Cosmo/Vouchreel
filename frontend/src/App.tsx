@@ -74,16 +74,64 @@ export default function App() {
     setView("workspace");
   }, []);
 
-  // Refresh the shared project detail after a confirmed workflow save so the
-  // Overview and workspace header never show pre-save workflow data.
+  const showMissingProject = useCallback((path: string) => {
+    pendingNavigation.current = null;
+    setLeaveConfirmOpen(false);
+    setProject(null);
+    setWorkflowDirty(false);
+    setPresentationDirty(false);
+    setView("dashboard");
+    setActionError(`The active project file is missing. Vouchreel closed the project. ${path}`);
+    void loadRecent();
+  }, [loadRecent]);
+
+  // Recheck on return and navigation, without polling or resetting editor drafts.
+  useEffect(() => {
+    if (!project) return;
+    let disposed = false;
+    const check = async () => {
+      if (document.hidden) return;
+      try {
+        const result = await api.current();
+        if (!disposed && result.missingPath === project.path) {
+          showMissingProject(result.missingPath);
+        }
+      } catch {
+        // A service interruption does not establish that the file is gone.
+      }
+    };
+    void check();
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [project, view, sectionId, showMissingProject]);
+
   const refreshCurrentProject = useCallback(async () => {
     try {
       const result = await api.current();
       if (result.project) setProject(result.project);
+      else if (result.missingPath) showMissingProject(result.missingPath);
     } catch {
       /* best effort: the saved workflow document remains authoritative */
     }
-  }, []);
+  }, [showMissingProject]);
+
+  const removeRecent = async (path: string) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      const data = await api.removeRecent(path);
+      setRecent(data.projects);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const navigateSection = useCallback(
     (next: SectionId, onEnter?: () => void) => {
@@ -120,13 +168,15 @@ export default function App() {
       setRecent(recentData.projects);
       if (current.project) {
         openWorkspace(current.project);
+      } else if (current.missingPath) {
+        showMissingProject(current.missingPath);
       } else {
         setView("dashboard");
       }
     } catch (error) {
       setBootError(errorMessage(error));
     }
-  }, [openWorkspace]);
+  }, [openWorkspace, showMissingProject]);
 
   useEffect(() => {
     void bootstrap();
@@ -373,9 +423,10 @@ export default function App() {
         setActionError(null);
         setView("create");
       }}
+      onRemoveRecent={removeRecent}
       onOpenPath={openPath}
       onPickProject={pickProject}
-      onRefreshRecent={() => void loadRecent()}
+      onRefreshRecent={() => { void loadRecent(); void refreshCurrentProject(); }}
       busy={busy || pickingProject}
       pickingProject={pickingProject}
       actionError={actionError}

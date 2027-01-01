@@ -692,7 +692,19 @@ def test_font_upload_copies_valid_font_and_avoids_duplicate_names(service, proje
     project = load_project(project_dir / "workflow.yaml")
     assert Path(project.branding.font_file).resolve() == copied.resolve()
     assert Path(project.branding.font_file).is_absolute()
-    assert render_font(project.branding, 20) is not None
+    for bold in (False, True):
+        assert Path(render_font(project.branding, 20, bold).path) == copied.resolve()
+
+    service.close_project()
+    service.open_project(project_dir)
+    reopened = service.current_document()
+    assert reopened["project"]["branding"]["fontFile"] == relative
+    replaced = service.update_branding({"font_file": duplicate["path"]}, reopened["sha256"])
+    assert replaced["project"]["branding"]["fontFile"] == duplicate["path"]
+    assert copied.read_bytes() == original
+    assert Path(render_font(load_project(project_dir / "workflow.yaml").branding, 20).path) == (
+        project_dir / duplicate["path"]
+    ).resolve()
 
 
 def test_font_upload_rejects_invalid_files_and_missing_project(service, project_dir, tmp_path):

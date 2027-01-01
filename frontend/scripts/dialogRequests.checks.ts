@@ -3,6 +3,7 @@
  * request guard. Compiled and executed by scripts/check-dialog-requests.mjs.
  */
 import { DialogRequestGate, resolveDialogOutcome } from "../src/dialogRequest";
+import { api } from "../src/api";
 import type { DialogOutcome } from "../src/types";
 
 function assert(condition: unknown, label: string): void {
@@ -95,6 +96,28 @@ async function choose(outcome: DialogOutcome): Promise<void> {
 // In-flight state: a second trigger while the picker is open is ignored, and
 // the control recovers once the pending dialog settles (even on failure).
 async function main(): Promise<void> {
+  Object.defineProperty(globalThis, "window", { value: { location: { search: "" } } });
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const [endpoint, choose] of [
+      ["project", api.chooseProject],
+      ["folder", api.chooseFolder],
+      ["font", api.chooseFont],
+    ] as const) {
+      globalThis.fetch = async (url, options) => {
+        assertEqual(String(url), `/api/dialogs/${endpoint}`, "picker URL");
+        assertEqual(options?.method, "POST", "picker method");
+        assertEqual(new Headers(options?.headers).get("Content-Type"), "application/json", "JSON header");
+        assertEqual(options?.body, "{}", "empty JSON object");
+        return new Response(JSON.stringify({ outcome: "selected", path: "C:/demo.ttf" }));
+      };
+      const result = resolveDialogOutcome(await choose());
+      assert(result.kind === "selected" && result.path === "C:/demo.ttf", "picker response");
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
   let finishDialog: (outcome: DialogOutcome) => void = () => {};
   const inFlight = new Promise<DialogOutcome>((resolvePromise) => {
     finishDialog = resolvePromise;

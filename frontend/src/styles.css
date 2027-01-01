@@ -528,9 +528,22 @@ a:focus-visible {
   gap: 6px;
 }
 
+.dashboard .confirm-card p {
+  overflow-wrap: anywhere;
+}
+
+.recent-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  container-type: inline-size;
+}
+
 .recent-row {
-  width: 100%;
-  display: flex;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
   padding: 12px 12px;
@@ -577,12 +590,16 @@ a:focus-visible {
   font-size: 14px;
 }
 
+.recent-name,
 .recent-path {
-  font-size: 10.5px;
-  color: var(--dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.recent-path {
+  font-size: 10.5px;
+  color: var(--dim);
 }
 
 .recent-meta {
@@ -590,7 +607,7 @@ a:focus-visible {
   align-items: center;
   gap: 8px;
   color: var(--dim);
-  flex-shrink: 0;
+  justify-self: end;
 }
 
 .side-stack {
@@ -2054,6 +2071,27 @@ a:focus-visible {
   transition: opacity 0.16s var(--ease), transform 0.16s var(--ease);
 }
 
+@container (max-width: 450px) {
+  .recent-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 12px;
+  }
+
+  .recent-avatar {
+    grid-row: span 2;
+  }
+
+  .recent-meta {
+    grid-column: 2;
+    justify-self: start;
+    flex-wrap: wrap;
+  }
+
+  .recent-meta .chip {
+    white-space: normal;
+  }
+}
+
 .recent-row:hover .recent-open,
 .recent-row:focus-visible .recent-open {
   opacity: 1;
@@ -2336,9 +2374,6 @@ a:focus-visible {
   .pipeline-5,
   .stat-row {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .recent-meta .chip {
-    display: none;
   }
   .empty-state {
     flex-direction: column;

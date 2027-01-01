@@ -26,6 +26,7 @@ export function CreateProject({ home, onBack, onCreated }: Props) {
   useEffect(() => {
     const current = ++requestId.current;
     setChecking(true);
+    setSubmitError(null);
     const timer = window.setTimeout(async () => {
       try {
         const result = await api.preview(name, parent);
@@ -68,11 +69,11 @@ export function CreateProject({ home, onBack, onCreated }: Props) {
 
   const submit = async () => {
     setTouched(true);
-    if (!preview?.ok || creating) return;
+    if (!preview?.ok || checking || creating || choosingFolder) return;
     setCreating(true);
     setSubmitError(null);
     try {
-      const result = await api.create(name.trim(), parent.trim());
+      const result = await api.create(name.trim(), parent);
       onCreated(result.project);
     } catch (error) {
       setSubmitError(errorMessage(error));
@@ -169,7 +170,7 @@ export function CreateProject({ home, onBack, onCreated }: Props) {
                   <span className="chip">Checking…</span>
                 ) : preview?.ok ? (
                   <span className="chip chip-accent">
-                    <Icon name="check" size={12} /> Ready
+                    <Icon name="check" size={12} /> Path valid
                   </span>
                 ) : (
                   <span className="chip chip-warn">
@@ -178,7 +179,9 @@ export function CreateProject({ home, onBack, onCreated }: Props) {
                 )}
               </div>
               <code className="destination-path">
-                {preview?.destination ?? "Choose a name and parent folder to see the destination."}
+                {checking
+                  ? "Checking destination..."
+                  : preview?.destination ?? "Choose a name and parent folder to see the destination."}
               </code>
               {!checking && problems.length > 0 && (
                 <ul className="problem-list">
@@ -190,10 +193,10 @@ export function CreateProject({ home, onBack, onCreated }: Props) {
                   ))}
                 </ul>
               )}
-              {preview?.ok && (
+              {!checking && preview?.ok && (
                 <p className="destination-note">
                   Creates this folder with a starter <span className="mono">workflow.yaml</span>.
-                  You can move or copy the folder later.
+                  Write access is checked when you create the project.
                 </p>
               )}
             </div>

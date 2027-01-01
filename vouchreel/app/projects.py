@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import threading
 from typing import Any
 
@@ -22,7 +23,7 @@ from PIL import ImageFont
 
 from ..config import Project, load_project
 from ..fonts import SUPPORTED_FONTS
-from .errors import AppError, ConflictError, NotFoundError, ValidationError
+from .errors import AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError
 from .file_policy import (
     PathPolicyError,
     is_filesystem_link,
@@ -99,6 +100,7 @@ class ProjectService:
             recent_path = default_config_directory() / RECENT_FILE_NAME
         self._recent_path = Path(recent_path)
         self._session: ProjectSession | None = None
+        self._missing_path: str | None = None
 
     # ------------------------------------------------------------------
     # Recent projects
@@ -108,12 +110,16 @@ class ProjectService:
         entries: list[dict[str, Any]] = []
         for item in self._read_recent():
             path = Path(item["path"])
+            try:
+                available = path.is_file()
+            except OSError:
+                available = False
             entries.append(
                 {
                     "path": item["path"],
                     "name": item.get("name") or project_name_from_path(path),
                     "lastOpenedAt": item.get("lastOpenedAt"),
-                    "exists": path.is_file(),
+                    "exists": available,
                 }
             )
         return entries
@@ -151,16 +157,19 @@ class ProjectService:
             pass
 
     def forget_recent(self, path: str | Path) -> None:
-        target = str(Path(path))
-        entries = [item for item in self._read_recent() if item.get("path") != target]
-        try:
-            atomic_write_text(
-                self._recent_path,
-                json.dumps({"version": 1, "projects": entries}, indent=2, ensure_ascii=False)
-                + "\n",
-            )
-        except OSError:
-            pass
+        with self._lock:
+            entries = self._read_recent()
+            remaining = [item for item in entries if item["path"] != str(path)]
+            if len(remaining) == len(entries):
+                raise NotFoundError("Recent project entry could not be found. Refresh the list.")
+            try:
+                atomic_write_text(
+                    self._recent_path,
+                    json.dumps({"version": 1, "projects": remaining}, indent=2, ensure_ascii=False)
+                    + "\n",
+                )
+            except OSError as error:
+                raise AppError("Could not save the recent projects list.", code="recent_write_error") from error
 
     # ------------------------------------------------------------------
     # Validation
@@ -183,19 +192,32 @@ class ProjectService:
             problems.append('A project name cannot contain < > : " / \\ | ? * characters.')
         if name and name.upper() in _RESERVED_NAMES:
             problems.append("That name is reserved by Windows. Choose another.")
-        parent_path = Path(parent).expanduser() if str(parent).strip() else None
+        parent_path = None
         destination: str | None = None
         if not str(parent).strip():
             problems.append("Choose a parent folder.")
-        elif parent_path is not None:
-            if not parent_path.exists():
+        else:
+            # The selected directory is the boundary for this new project.
+            # Resolve the parent, never follow a link at the proposed leaf.
+            try:
+                parent_path = Path(parent).expanduser().resolve(strict=True)
+                if not stat.S_ISDIR(parent_path.stat().st_mode):
+                    problems.append("The parent location is not a folder.")
+                elif not problems:
+                    candidate = parent_path / name
+                    destination = str(candidate)
+                    try:
+                        candidate.lstat()
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        problems.append("A folder with that name already exists here.")
+            except (FileNotFoundError, NotADirectoryError):
                 problems.append("The parent folder does not exist.")
-            elif not parent_path.is_dir():
-                problems.append("The parent location is not a folder.")
-            if name:
-                destination = str((parent_path / name).resolve())
-                if parent_path.exists() and (parent_path / name).exists():
-                    problems.append("A folder with that name already exists here.")
+            except PermissionError:
+                problems.append("Cannot access this folder. Choose a folder you can write to.")
+            except (OSError, ValueError, RuntimeError):
+                problems.append("The parent folder is unavailable. Choose another folder.")
         return {
             "ok": not problems,
             "name": name,
@@ -223,6 +245,12 @@ class ProjectService:
             destination = Path(check["destination"])
             try:
                 yaml_path = create_project_file(destination, check["name"])
+            except PermissionError as error:
+                raise ForbiddenError(
+                    "Access denied. Choose a folder where Vouchreel can create folders and "
+                    "write files, or reopen the app in a session with write access.",
+                    code="project_access_denied",
+                ) from error
             except AppError:
                 raise
             except Exception as error:
@@ -239,7 +267,7 @@ class ProjectService:
                 raise
             return self._open_file(yaml_path)
 
-    def _open_file(self, yaml_path: Path) -> dict[str, Any]:
+    def _open_file(self, yaml_path: Path, *, remember: bool = True) -> dict[str, Any]:
         try:
             document = read_project_document(yaml_path)
         except AppError:
@@ -255,16 +283,48 @@ class ProjectService:
         self._session = ProjectSession(
             path=yaml_path, name=name, document=document, project=project
         )
-        self._remember(yaml_path, name)
+        self._missing_path = None
+        if remember:
+            self._remember(yaml_path, name)
         return self._detail(self._session)
 
     def close_project(self) -> None:
         with self._lock:
             self._session = None
+            self._missing_path = None
 
     def current(self) -> ProjectSession | None:
         with self._lock:
-            return self._session
+            session = self._session
+            if session is not None:
+                try:
+                    if stat.S_ISREG(session.path.stat().st_mode):
+                        return session
+                except (FileNotFoundError, NotADirectoryError):
+                    pass
+                except OSError:
+                    # A transient access error is not evidence of deletion.
+                    return session
+                self._session = None
+                self._missing_path = str(session.path)
+            return None
+
+    def require_current(self) -> ProjectSession:
+        """Keep missing-file errors distinct from an explicitly closed session."""
+        with self._lock:
+            session = self.current()
+            if session is not None:
+                return session
+            if self._missing_path:
+                raise NotFoundError("the saved project file was not found", code="project_not_found")
+            raise ConflictError("no project is open", code="no_project")
+
+    def current_status(self) -> dict[str, Any]:
+        with self._lock:
+            result = {"project": self.current_detail()}
+            if self._missing_path:
+                result["missingPath"] = self._missing_path
+            return result
 
     @property
     def has_project(self) -> bool:
@@ -272,9 +332,8 @@ class ProjectService:
 
     def current_detail(self) -> dict[str, Any] | None:
         with self._lock:
-            if self._session is None:
-                return None
-            return self._detail(self._session)
+            session = self.current()
+            return self._detail(session) if session else None
 
     # ------------------------------------------------------------------
     # Workflow editor document (GUI-02)
@@ -283,9 +342,8 @@ class ProjectService:
     def current_document(self) -> dict[str, Any] | None:
         """Return the Workflow Editor read model for the active project."""
         with self._lock:
-            if self._session is None:
-                return None
-            return self._document(self._session)
+            session = self.current()
+            return self._document(session) if session else None
 
     def update_document(
         self, patch: dict[str, Any], expected_sha256: str | None = None
@@ -301,9 +359,7 @@ class ProjectService:
         read model is the saved state, not the pre-edit state.
         """
         with self._lock:
-            session = self._session
-            if session is None:
-                raise ConflictError("no project is open", code="no_project")
+            session = self.require_current()
             if expected_sha256 is not None and expected_sha256 != document_sha256(
                 session.path
             ):
@@ -312,7 +368,7 @@ class ProjectService:
                     code="stale_document",
                 )
             update_project_document(session.path, patch)
-            self._open_file(session.path)
+            self._open_file(session.path, remember=False)
             return self._document(self._session)
 
     # ------------------------------------------------------------------
@@ -374,9 +430,7 @@ class ProjectService:
                 code="invalid_update",
             )
         with self._lock:
-            session = self._session
-            if session is None:
-                raise ConflictError("no project is open", code="no_project")
+            session = self.require_current()
             if expected_sha256 is not None and expected_sha256 != document_sha256(
                 session.path
             ):
@@ -415,7 +469,7 @@ class ProjectService:
                             code="branding_write_error",
                             status=500,
                         ) from error
-                    self._open_file(session.path)
+                    self._open_file(session.path, remember=False)
             else:
                 raw = session.document.get("branding")
                 current = raw if isinstance(raw, dict) else {}
@@ -423,7 +477,7 @@ class ProjectService:
                 candidate.update(copy.deepcopy(values))
                 if candidate != current:
                     update_project_document(session.path, {"branding": candidate})
-                    self._open_file(session.path)
+                    self._open_file(session.path, remember=False)
             return self._document(self._session)
 
     def store_font_file(self, source_path: str | Path) -> dict[str, Any]:
@@ -439,9 +493,7 @@ class ProjectService:
         if not isinstance(source_path, str) or not source_path.strip():
             raise ValidationError("choose a font file", code="invalid_request")
         with self._lock:
-            session = self._session
-            if session is None:
-                raise ConflictError("no project is open", code="no_project")
+            session = self.require_current()
             source = Path(source_path).expanduser()
             try:
                 source_exists = source.is_file()

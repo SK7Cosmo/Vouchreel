@@ -7,6 +7,12 @@ import sys
 from .dialogs import WinFormsUiDispatcher
 from .runtime import Application
 
+FONT_FILE_TYPES = (
+    "TrueType and OpenType font (*.ttf;*.otf)",
+    "TrueType font (*.ttf)",
+    "OpenType font (*.otf)",
+)
+
 
 def run_desktop(*, debug: bool = False) -> int:
     try:
@@ -56,14 +62,7 @@ def run_desktop(*, debug: bool = False) -> int:
                     "All files (*.*)",
                 ),
             ),
-            font=lambda: choose(
-                webview.OPEN_DIALOG,
-                (
-                    "TrueType / OpenType font (*.ttf;*.otf)",
-                    "TrueType font (*.ttf)",
-                    "OpenType font (*.otf)",
-                ),
-            ),
+            font=lambda: choose(webview.OPEN_DIALOG, FONT_FILE_TYPES),
             dispatcher=dispatcher,
         )
 

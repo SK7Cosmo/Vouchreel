@@ -2361,6 +2361,7 @@ function BrandEditor({
             id={fieldElementId("branding.font")}
             className="input workflow-select"
             value={selection}
+            disabled={fontBusy}
             onChange={(event) => handleFontSelection(event.target.value)}
           >
             <option value={FONT_SELECTION_SYSTEM}>
@@ -2378,14 +2379,21 @@ function BrandEditor({
                 {branding.font} (not supported)
               </option>
             )}
-            <option value={FONT_SELECTION_CUSTOM}>Custom Font…</option>
+            <option value={FONT_SELECTION_CUSTOM}>
+              {branding.fontFile
+                ? `Custom - ${fontFileDisplayName(branding.fontFile)}`
+                : "Custom Font\u2026"}
+            </option>
           </select>
         </Field>
+        {fontError && (
+          <span className="workflow-field-error" role="alert">{fontError}</span>
+        )}
         {selection === FONT_SELECTION_CUSTOM && (
           <Field
             label="Custom font file"
             htmlFor={`${fieldElementId("branding.fontFile")}-choose`}
-            help="TTF or OTF files are validated and copied into the project's fonts/ folder. The file is used for title cards and caption sizing; ASS subtitles still request the font family name selected above."
+            help={`Save to use this file for opening and closing cards and text sizing. The live preview and ASS subtitles use the configured family (${branding.font}).`}
             errors={access.errors("branding.fontFile")}
             warning={access.warning("branding.fontFile")}
             info={access.info("branding.fontFile")}
@@ -2432,11 +2440,6 @@ function BrandEditor({
                 )}
               </div>
             </div>
-            {fontError && (
-              <span className="workflow-field-error" role="alert">
-                {fontError}
-              </span>
-            )}
           </Field>
         )}
       </form>

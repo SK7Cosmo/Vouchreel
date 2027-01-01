@@ -87,9 +87,7 @@ class VerificationService:
     def latest(self) -> dict[str, Any]:
         """Return the newest GUI/CLI-honoured report for the open project."""
         with self._lock:
-            session = self._projects.current()
-            if session is None:
-                raise ConflictError("no project is open", code="no_project")
+            session = self._projects.require_current()
             project_dir = session.path.parent
             found = self._find_latest(project_dir)
             if found is None:
@@ -192,9 +190,7 @@ class VerificationService:
     def start_run(self) -> dict[str, Any]:
         """Start a verification run for the saved project file, as a job."""
         with self._lock:
-            session = self._projects.current()
-            if session is None:
-                raise ConflictError("no project is open", code="no_project")
+            session = self._projects.require_current()
             if self._active_job() is not None:
                 raise ConflictError(
                     "a verification run is already in progress",
