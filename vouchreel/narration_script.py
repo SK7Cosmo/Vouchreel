@@ -75,6 +75,20 @@ REASON_MISSING_SAFE_URL = "missing_safe_url"
 REASON_SENSITIVE_EVIDENCE = "sensitive_evidence"
 REASON_REDACTED_EVIDENCE = "redacted_evidence"
 
+# Derived review-state reasons (not persisted).  These explain why a segment
+# that claims to be ready cannot be presented as ready.
+REASON_MISSING_NARRATION_TEXT = "missing_narration_text"
+REASON_UPLOADED_AUDIO_MISSING = "uploaded_audio_missing"
+
+DISPOSITION_REQUIRED = "required"
+DISPOSITION_OMITTED = "omitted"
+OMISSION_REASONS = (
+    "self_explanatory",
+    "transition_only",
+    "on_screen_text",
+    "other",
+)
+
 _ACTION_EVENT_KINDS = {
     "click": INTERACTION_CLICKED,
     "type": INTERACTION_TEXT_ENTERED,
@@ -437,6 +451,23 @@ class ScriptSegment(_StrictModel):
     overflow: Literal["block", "spill"] = "block"
     provenance: ScriptProvenance = Field(default_factory=ScriptProvenance)
     uploaded_audio: str | None = None
+    # Additive, backward-compatible extension: scripts written before this
+    # field default to ``required`` and are never reinterpreted as omitted.
+    disposition: Literal["required", "omitted"] = DISPOSITION_REQUIRED
+    omission_reason: (
+        Literal[
+            "self_explanatory",
+            "transition_only",
+            "on_screen_text",
+            "other",
+        ]
+        | None
+    ) = None
+    # Computed review state and issues, populated by the engine in review
+    # payloads.  Not persisted to script.yaml; accepted in JSON round-trips
+    # so the frontend can echo the server payload back on save.
+    review_state: Literal["ready", "needs_review", "omitted"] | None = None
+    review_issues: list[str] = Field(default_factory=list)
 
     @field_validator("id")
     @classmethod
@@ -484,6 +515,15 @@ class ScriptSegment(_StrictModel):
         if self.uploaded_audio and self.provenance.kind != "uploaded_audio":
             raise ValueError(
                 "uploaded_audio path requires provenance kind 'uploaded_audio'"
+            )
+        if self.disposition == "omitted":
+            if self.status != "ready":
+                raise ValueError("omitted segments must use status 'ready'")
+            if self.review_reasons:
+                raise ValueError("omitted segments must not carry review reasons")
+        elif self.omission_reason is not None:
+            raise ValueError(
+                "omission_reason is only valid when disposition is 'omitted'"
             )
         return self
 
@@ -593,11 +633,29 @@ def _atomic_write_text(path: Path, content: str) -> Path:
     return path
 
 
+def _script_document(script: NarrationScript) -> dict[str, Any]:
+    """Return the serializable shape, omitting additive defaults.
+
+    Required segments keep their pre-omission YAML shape so existing scripts
+    and CLI output round-trip byte-for-byte where possible.  Computed review
+    state and issues are never persisted.
+    """
+    document = script.model_dump(mode="json")
+    for segment in document.get("segments", []):
+        if segment.get("disposition", DISPOSITION_REQUIRED) == DISPOSITION_REQUIRED:
+            segment.pop("disposition", None)
+        if segment.get("omission_reason") is None:
+            segment.pop("omission_reason", None)
+        segment.pop("review_state", None)
+        segment.pop("review_issues", None)
+    return document
+
+
 def dump_script(script: NarrationScript) -> str:
     """Serialize a validated narration script to deterministic YAML."""
     validated = NarrationScript.model_validate(script.model_dump(mode="python"))
     return yaml.safe_dump(
-        validated.model_dump(mode="json"),
+        _script_document(validated),
         sort_keys=False,
         allow_unicode=True,
         default_flow_style=False,
@@ -718,6 +776,82 @@ def _uploaded_audio_sha256(project_dir: Path, relative: str | None) -> str | Non
     return digest.hexdigest()
 
 
+def _uploaded_audio_readable(project_dir: Path, relative: str | None) -> bool:
+    if not relative:
+        return False
+    try:
+        path = _uploaded_audio_path(project_dir, relative)
+    except NarrationScriptError:
+        return False
+    if not path.is_file():
+        return False
+    try:
+        with path.open("rb") as handle:
+            handle.read(1)
+    except OSError:
+        return False
+    return True
+
+
+def segment_has_uploaded_audio(
+    segment: ScriptSegment, project_dir: str | Path
+) -> bool:
+    """Whether the segment's uploaded audio is present and readable."""
+    return bool(segment.uploaded_audio) and _uploaded_audio_readable(
+        Path(project_dir), segment.uploaded_audio
+    )
+
+
+def segment_content_problems(
+    segment: ScriptSegment, project_dir: str | Path
+) -> list[str]:
+    """Return why this segment cannot satisfy the narration completeness rules.
+
+    An omitted segment satisfies the rules by explicit disposition: it has no
+    text requirement, because omission means the step needs no narration.
+    """
+    if segment.disposition == DISPOSITION_OMITTED:
+        return []
+    problems: list[str] = []
+    if not segment.text and not segment_has_uploaded_audio(segment, project_dir):
+        problems.append(REASON_MISSING_NARRATION_TEXT)
+    if segment.uploaded_audio and not _uploaded_audio_readable(
+        Path(project_dir), segment.uploaded_audio
+    ):
+        problems.append(REASON_UPLOADED_AUDIO_MISSING)
+    return problems
+
+
+def segment_review_state(
+    segment: ScriptSegment, project_dir: str | Path
+) -> str:
+    """Return the effective review state for a segment.
+
+    The stored ``status`` records only the explicit review decision.  The
+    effective state additionally enforces the narration completeness rules:
+    a stored ``ready`` segment with missing narration text or a missing
+    uploaded audio is reported as ``needs_review``.
+    """
+    if segment.disposition == DISPOSITION_OMITTED:
+        return DISPOSITION_OMITTED
+    if segment.status == "needs_review":
+        return "needs_review"
+    if segment_content_problems(segment, project_dir):
+        return "needs_review"
+    return "ready"
+
+
+def segment_review_issues(
+    segment: ScriptSegment, project_dir: str | Path
+) -> list[str]:
+    """Return the reasons that explain the effective review state."""
+    if segment.disposition == DISPOSITION_OMITTED:
+        return []
+    if segment.status == "needs_review":
+        return list(segment.review_reasons)
+    return segment_content_problems(segment, project_dir)
+
+
 def script_speech_sha256(script: NarrationScript, project_dir: str | Path) -> str:
     """Hash the approved speech content and mapping of a script.
 
@@ -736,20 +870,24 @@ def script_speech_sha256(script: NarrationScript, project_dir: str | Path) -> st
     project_dir = Path(project_dir)
     segments = []
     for segment in sorted(script.segments, key=lambda item: item.step):
-        segments.append(
-            {
-                "id": segment.id,
-                "step": segment.step,
-                "text": segment.text,
-                "status": segment.status,
-                "overflow": segment.overflow,
-                "provenance_kind": segment.provenance.kind,
-                "uploaded_audio": segment.uploaded_audio,
-                "uploaded_audio_sha256": _uploaded_audio_sha256(
-                    project_dir, segment.uploaded_audio
-                ),
-            }
-        )
+        entry: dict[str, Any] = {
+            "id": segment.id,
+            "step": segment.step,
+            "text": segment.text,
+            "status": segment.status,
+            "overflow": segment.overflow,
+            "provenance_kind": segment.provenance.kind,
+            "uploaded_audio": segment.uploaded_audio,
+            "uploaded_audio_sha256": _uploaded_audio_sha256(
+                project_dir, segment.uploaded_audio
+            ),
+        }
+        # Omission changes whether speech is synthesized, so it must affect the
+        # hash.  Omitting the key for required segments keeps legacy script
+        # hashes (and their approvals) valid.
+        if segment.disposition == DISPOSITION_OMITTED:
+            entry["disposition"] = DISPOSITION_OMITTED
+        segments.append(entry)
     return _sha256_json(
         {
             "schema_version": script.schema_version,
@@ -867,32 +1005,26 @@ def approval_blockers(
     errors = list(script_mapping_errors(script, project))
     for segment in sorted(script.segments, key=lambda item: item.step):
         label = f"{segment.id} (step {segment.step})"
+        if segment.disposition == DISPOSITION_OMITTED:
+            # An explicitly omitted segment has no narration to require and
+            # no review decision to satisfy.
+            continue
         if segment.status == "needs_review":
             reasons = ", ".join(segment.review_reasons)
             errors.append(f"{label}: needs_review ({reasons})")
         else:
-            has_uploaded_audio = bool(
-                segment.provenance.kind == "uploaded_audio" and segment.uploaded_audio
-            )
+            has_uploaded_audio = segment_has_uploaded_audio(segment, project_dir)
             if not segment.text and not has_uploaded_audio:
                 errors.append(
                     f"{label}: narration text is empty and no uploaded audio is provided"
                 )
-        if segment.uploaded_audio:
-            audio_path = _uploaded_audio_path(project_dir, segment.uploaded_audio)
-            readable = False
-            if audio_path.is_file():
-                try:
-                    with audio_path.open("rb") as handle:
-                        handle.read(1)
-                    readable = True
-                except OSError:
-                    readable = False
-            if not readable:
-                errors.append(
-                    f"{label}: uploaded audio file is missing or unreadable: "
-                    f"{segment.uploaded_audio}"
-                )
+        if segment.uploaded_audio and not _uploaded_audio_readable(
+            project_dir, segment.uploaded_audio
+        ):
+            errors.append(
+                f"{label}: uploaded audio file is missing or unreadable: "
+                f"{segment.uploaded_audio}"
+            )
     return errors
 
 
@@ -1434,6 +1566,7 @@ def review_script(
     script_file = Path(script_file) if script_file is not None else script_path(project_path)
     script = load_script(script_file)
     mapping_errors = script_mapping_errors(script, project)
+    project_dir = project_path.resolve().parent
     approval = check_approval(
         project_path, project, script, approval_file=approval_file
     )
@@ -1444,6 +1577,7 @@ def review_script(
             if 1 <= segment.step <= len(project.workflow)
             else None
         )
+        state = segment_review_state(segment, project_dir)
         segments.append(
             {
                 "id": segment.id,
@@ -1455,10 +1589,15 @@ def review_script(
                 "overflow": segment.overflow,
                 "provenance": segment.provenance.model_dump(mode="json"),
                 "uploaded_audio": segment.uploaded_audio,
+                "disposition": segment.disposition,
+                "omission_reason": segment.omission_reason,
+                "review_state": state,
+                "review_issues": segment_review_issues(segment, project_dir),
             }
         )
-    ready = sum(segment["status"] == "ready" for segment in segments)
-    needs_review = sum(segment["status"] == "needs_review" for segment in segments)
+    ready = sum(item["review_state"] == "ready" for item in segments)
+    needs_review = sum(item["review_state"] == "needs_review" for item in segments)
+    omitted = sum(item["review_state"] == "omitted" for item in segments)
     return {
         "project": str(project_path),
         "script": _source_label(script_file, project_path.resolve().parent),
@@ -1471,6 +1610,7 @@ def review_script(
             "segments": len(segments),
             "ready": ready,
             "needs_review": needs_review,
+            "omitted": omitted,
         },
         "segments": segments,
     }

@@ -23,6 +23,7 @@ export default function App() {
   const [sectionId, setSectionId] = useState<SectionId>("overview");
   const [workflowDirty, setWorkflowDirty] = useState(false);
   const [presentationDirty, setPresentationDirty] = useState(false);
+  const [narrationDirty, setNarrationDirty] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const pendingNavigation = useRef<(() => void) | null>(null);
 
@@ -33,14 +34,14 @@ export default function App() {
    */
   const guardNavigation = useCallback(
     (action: () => void) => {
-      if (!workflowDirty && !presentationDirty) {
+      if (!workflowDirty && !presentationDirty && !narrationDirty) {
         action();
         return;
       }
       pendingNavigation.current = action;
       setLeaveConfirmOpen(true);
     },
-    [workflowDirty, presentationDirty],
+    [workflowDirty, presentationDirty, narrationDirty],
   );
 
   const confirmLeave = useCallback(() => {
@@ -49,6 +50,7 @@ export default function App() {
     setLeaveConfirmOpen(false);
     setWorkflowDirty(false);
     setPresentationDirty(false);
+    setNarrationDirty(false);
     action?.();
   }, []);
 
@@ -71,6 +73,7 @@ export default function App() {
     setSectionId("overview");
     setWorkflowDirty(false);
     setPresentationDirty(false);
+    setNarrationDirty(false);
     setView("workspace");
   }, []);
 
@@ -80,6 +83,7 @@ export default function App() {
     setProject(null);
     setWorkflowDirty(false);
     setPresentationDirty(false);
+    setNarrationDirty(false);
     setView("dashboard");
     setActionError(`The active project file is missing. Vouchreel closed the project. ${path}`);
     void loadRecent();
@@ -109,6 +113,13 @@ export default function App() {
       document.removeEventListener("visibilitychange", check);
     };
   }, [project, view, sectionId, showMissingProject]);
+
+  // Reset scroll to the top when entering a new major workspace section or
+  // view.  Ordinary edits and state updates within a section do not trigger
+  // this, so the user's position is preserved during editing.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [view, sectionId]);
 
   const refreshCurrentProject = useCallback(async () => {
     try {
@@ -236,6 +247,7 @@ export default function App() {
       setSectionId("overview");
       setWorkflowDirty(false);
       setPresentationDirty(false);
+      setNarrationDirty(false);
       setView("dashboard");
       setBusy(false);
       void loadRecent();
@@ -369,16 +381,24 @@ export default function App() {
       <div className="shell-main">{children}</div>
       {leaveConfirmOpen && (
         <ConfirmDialog
-          title={
-            presentationDirty
-              ? "Discard unsaved presentation changes?"
-              : "Discard unsaved workflow changes?"
-          }
-          body={
-            presentationDirty
-              ? "You have edits in the Presentation Editor that have not been saved to the project file. If you leave now, those changes will be lost."
-              : "You have edits in the Workflow Editor that have not been saved to the project file. If you leave now, those changes will be lost."
-          }
+          title={[workflowDirty, presentationDirty, narrationDirty].filter(Boolean).length > 1
+            ? "Discard unsaved changes?"
+            : narrationDirty
+              ? "Discard unsaved narration changes?"
+              : presentationDirty
+                ? "Discard unsaved presentation changes?"
+                : "Discard unsaved workflow changes?"}
+          body={(() => {
+            const areas = [
+              workflowDirty ? "Workflow Editor" : null,
+              presentationDirty ? "Presentation Editor" : null,
+              narrationDirty ? "Narration Studio" : null,
+            ].filter((area): area is string => Boolean(area));
+            const list = areas.length > 1
+              ? `${areas.slice(0, -1).join(", ")} and ${areas[areas.length - 1]}`
+              : areas[0] ?? "the editors";
+            return `You have edits in ${list} that have not been saved. If you leave now, those changes will be lost.`;
+          })()}
           confirmLabel="Discard changes and leave"
           cancelLabel="Stay and continue editing"
           danger
@@ -411,6 +431,8 @@ export default function App() {
         onWorkflowSaved={() => void refreshCurrentProject()}
         onPresentationDirtyChange={setPresentationDirty}
         onPresentationSaved={() => void refreshCurrentProject()}
+        onNarrationDirtyChange={setNarrationDirty}
+        onNarrationSaved={() => void refreshCurrentProject()}
       />,
     );
   }
@@ -419,6 +441,8 @@ export default function App() {
     <Dashboard
       info={info}
       recent={recent}
+      project={project}
+      onNavigate={navigateSection}
       onCreate={() => {
         setActionError(null);
         setView("create");

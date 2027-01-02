@@ -1,0 +1,170 @@
+schema_version: 1
+generator:
+  mode: evidence
+  name: deterministic-evidence-v1
+segments:
+- id: seg-001
+  step: 1
+  text: Scattered tasks make it hard to know who owns the next step.
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null
+- id: seg-002
+  step: 2
+  text: Hell0
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null
+- id: seg-003
+  step: 3
+  text: Capture important work in the shared launch plan before it gets lost.
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null
+- id: seg-004
+  step: 4
+  text: A specific deliverable gives the team a clear, actionable next step.
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null
+- id: seg-005
+  step: 5
+  text: Owner and deadline travel with the task, so accountability is built in.
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null
+- id: seg-006
+  step: 6
+  text: Update a task's status and the team overview reflects change immediately.
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null
+- id: seg-007
+  step: 7
+  text: Filter active work to focus standups on what is moving right now.
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null
+- id: seg-008
+  step: 8
+  text: Return to the full plan and find the deliverable that needs attention
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null
+- id: seg-009
+  step: 9
+  text: Search across deliverables to find a specific handoff in seconds.
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null
+- id: seg-010
+  step: 10
+  text: Clear the search and see the complete launch plan again.
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null
+- id: seg-011
+  step: 11
+  text: Completed work stays easy to review when the team reports progress.
+  status: ready
+  review_reasons: []
+  overflow: block
+  provenance:
+    kind: existing_caption
+    generator: deterministic-evidence-v1
+    evidence:
+    - kind: existing_caption
+      source: workflow.yaml
+      event_index: null
+      time: null
+  uploaded_audio: null

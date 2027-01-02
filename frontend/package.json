@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "check:workflow-draft": "node scripts/check-workflow-draft.mjs",
     "check:presentation-draft": "node scripts/check-presentation-draft.mjs",
+    "check:narration-draft": "node scripts/check-narration-draft.mjs",
     "check:verification-presentation": "node scripts/check-verification-presentation.mjs",
     "check:export-presentation": "node scripts/check-export-presentation.mjs",
     "check:layout-utilities": "node scripts/check-layout-utilities.mjs",

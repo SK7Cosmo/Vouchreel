@@ -1,11 +1,14 @@
-import { useMemo, useState } from "react";
-import type { AppInfo, RecentProject } from "../types";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { AppInfo, ProjectDetail, RecentProject } from "../types";
+import { api } from "../api";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon, type IconName } from "../icons";
 import {
   filterRecentProjects,
   type ProjectAvailabilityFilter,
 } from "./dashboardFilter";
+import type { SectionId } from "./Workspace";
+import type { NarrationReview } from "../types";
 
 interface Props {
   info: AppInfo | null;
@@ -19,6 +22,10 @@ interface Props {
   pickingProject: boolean;
   actionError: string | null;
   onDismissError: () => void;
+  /** The active project, when one is open. */
+  project?: ProjectDetail | null;
+  /** Navigate to a workspace section from a dashboard stage card. */
+  onNavigate?: (section: SectionId) => void;
 }
 
 function formatWhen(value: string | null): string {
@@ -61,6 +68,8 @@ const pipeline: Stage[] = [
 export function Dashboard({
   info,
   recent,
+  project,
+  onNavigate,
   onCreate,
   onRemoveRecent,
   onOpenPath,
@@ -84,6 +93,37 @@ export function Dashboard({
     setQuery("");
     setAvailability("all");
   };
+
+  // ------------------------------------------------------------------
+  // Narration state for the project command centre
+  // ------------------------------------------------------------------
+
+  const [narrationReview, setNarrationReview] = useState<NarrationReview | null>(
+    null,
+  );
+  const [narrationLoading, setNarrationLoading] = useState(false);
+
+  const fetchNarration = useCallback(async () => {
+    if (!project) return;
+    setNarrationLoading(true);
+    try {
+      const result = await api.narration();
+      setNarrationReview(result.narration.review ?? null);
+    } catch {
+      // Narration may not be configured yet; that is an honest state.
+      setNarrationReview(null);
+    } finally {
+      setNarrationLoading(false);
+    }
+  }, [project]);
+
+  useEffect(() => {
+    void fetchNarration();
+  }, [project, fetchNarration]);
+
+  const narrationSummary = narrationReview?.summary ?? null;
+  const narrationBlockers = narrationReview?.blockers ?? [];
+  const stepsWithAttachedAudio = project?.workflow.filter((step) => step.hasNarration).length ?? 0;
 
   return (
     <div className="page dashboard">
@@ -143,6 +183,174 @@ export function Dashboard({
             </span>
           </div>
         </section>
+
+        {project && (
+          <section className="project-command-centre" aria-labelledby="project-command-title">
+            <div className="card-head">
+              <div>
+                <span className="card-kicker">Active project</span>
+                <h2 id="project-command-title">{project.name}</h2>
+                <p className="card-sub mono">{project.path}</p>
+              </div>
+            </div>
+            <div className="command-summary">
+              <div className="command-stat">
+                <span className="command-stat-label">Workflow steps</span>
+                <span className="command-stat-value">{project.stepCount}</span>
+              </div>
+              <div className="command-stat">
+                <span className="command-stat-label">Validation</span>
+                <span className={`command-stat-value ${project.validation.valid ? "command-stat-ok" : "command-stat-problem"}`}>
+                  {project.validation.valid ? "Valid" : "Problems"}
+                </span>
+                {project.validation.problems.length > 0 && (
+                  <span className="command-stat-note">{project.validation.problems.length} problem{project.validation.problems.length === 1 ? "" : "s"}</span>
+                )}
+              </div>
+              {narrationSummary && (
+                <>
+                  <div className="command-stat">
+                    <span className="command-stat-label">Narration segments</span>
+                    <span className="command-stat-value">{narrationSummary.segments}</span>
+                  </div>
+                  <div className="command-stat">
+                    <span className="command-stat-label">Script ready</span>
+                    <span className="command-stat-value command-stat-ok">{narrationSummary.ready}</span>
+                    <span className="command-stat-note">Narration script segments</span>
+                  </div>
+                  <div className="command-stat">
+                    <span className="command-stat-label">Steps with attached audio</span>
+                    <span className="command-stat-value">{stepsWithAttachedAudio}</span>
+                  </div>
+                  {narrationSummary.needs_review > 0 && (
+                    <div className="command-stat">
+                      <span className="command-stat-label">Script needs review</span>
+                      <span className="command-stat-value command-stat-warn">{narrationSummary.needs_review}</span>
+                    </div>
+                  )}
+                  {narrationSummary.omitted > 0 && (
+                    <div className="command-stat">
+                      <span className="command-stat-label">Script omitted</span>
+                      <span className="command-stat-value command-stat-neutral">{narrationSummary.omitted}</span>
+                    </div>
+                  )}
+                </>
+              )}
+              {!narrationSummary && !narrationLoading && (
+                <div className="command-stat">
+                  <span className="command-stat-label">Narration script</span>
+                  <span className="command-stat-value command-stat-neutral">Not drafted</span>
+                </div>
+              )}
+              {narrationLoading && (
+                <div className="command-stat">
+                  <span className="command-stat-label">Narration script</span>
+                  <span className="command-stat-value command-stat-neutral">Loading…</span>
+                </div>
+              )}
+              {narrationBlockers.length > 0 && (
+                <div className="command-blockers">
+                  <span className="command-blockers-label">Approval blockers:</span>
+                  <ul>
+                    {narrationBlockers.map((blocker) => (
+                      <li key={blocker}>{blocker}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+            <div className="command-stages">
+              <h3 className="command-stages-title">Open workspace</h3>
+              <div className="command-stages-grid">
+                <button
+                  type="button"
+                  className="command-stage-btn"
+                  onClick={() => void onNavigate?.("workflow")}
+                  disabled={!onNavigate}
+                >
+                  <span className="command-stage-icon">
+                    <Icon name="list" size={18} />
+                  </span>
+                  <div className="command-stage-copy">
+                    <strong>Workflow Editor</strong>
+                    <span>Inspect and configure workflow steps</span>
+                  </div>
+                  <span className="command-stage-arrow">
+                    <Icon name="arrow-right" size={14} />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="command-stage-btn"
+                  onClick={() => void onNavigate?.("narration")}
+                  disabled={!onNavigate}
+                >
+                  <span className="command-stage-icon">
+                    <Icon name="mic" size={18} />
+                  </span>
+                  <div className="command-stage-copy">
+                    <strong>Narration Studio</strong>
+                    <span>Draft and review the narration script</span>
+                  </div>
+                  <span className="command-stage-arrow">
+                    <Icon name="arrow-right" size={14} />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="command-stage-btn"
+                  onClick={() => void onNavigate?.("verification")}
+                  disabled={!onNavigate}
+                >
+                  <span className="command-stage-icon">
+                    <Icon name="shield" size={18} />
+                  </span>
+                  <div className="command-stage-copy">
+                    <strong>Verification</strong>
+                    <span>Run assertion evidence checks</span>
+                  </div>
+                  <span className="command-stage-arrow">
+                    <Icon name="arrow-right" size={14} />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="command-stage-btn"
+                  onClick={() => void onNavigate?.("preview")}
+                  disabled={!onNavigate}
+                >
+                  <span className="command-stage-icon">
+                    <Icon name="presentation" size={18} />
+                  </span>
+                  <div className="command-stage-copy">
+                    <strong>Presentation Editor</strong>
+                    <span>Shape storyboard, captions and cards</span>
+                  </div>
+                  <span className="command-stage-arrow">
+                    <Icon name="arrow-right" size={14} />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="command-stage-btn"
+                  onClick={() => void onNavigate?.("export")}
+                  disabled={!onNavigate}
+                >
+                  <span className="command-stage-icon">
+                    <Icon name="export" size={18} />
+                  </span>
+                  <div className="command-stage-copy">
+                    <strong>Export Workspace</strong>
+                    <span>Render the finished video</span>
+                  </div>
+                  <span className="command-stage-arrow">
+                    <Icon name="arrow-right" size={14} />
+                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
 
         <section className="bento" aria-label="Projects and production workflow">
           <article className="card recent-card span-7">
@@ -312,7 +520,7 @@ export function Dashboard({
                   describes the studio — not the progress of any single project.
                 </p>
               </div>
-              <span className="chip chip-accent">GUI-01 foundation</span>
+              <span className="chip">Reference</span>
             </div>
             <ol className="pipeline pipeline-5">
               {pipeline.map((stage, index) => (

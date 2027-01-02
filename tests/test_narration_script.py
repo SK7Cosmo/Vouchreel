@@ -33,6 +33,10 @@ from vouchreel.narration_script import (
     load_script,
     parse_plain_text_script,
     review_script,
+    segment_content_problems,
+    segment_has_uploaded_audio,
+    segment_review_issues,
+    segment_review_state,
     script_path,
     script_speech_sha256,
     validate_script_for_project,
@@ -724,7 +728,7 @@ def test_approval_writes_hash_bound_artifact_and_reviews_as_approved(tmp_path):
     assert payload["approval"]["state"] == "approved"
     assert payload["mapping_valid"] is True
     assert payload["summary"] == {
-        "segments": 7, "ready": 7, "needs_review": 0
+        "segments": 7, "ready": 7, "needs_review": 0, "omitted": 0
     }
     assert payload["segments"][1]["text"] == "Select Save."
     assert payload["segments"][1]["provenance"]["kind"] == "evidence"
@@ -1065,3 +1069,153 @@ def test_narration_cli_from_script_and_error_paths(tmp_path):
     )
     assert result.exit_code == 1
     assert "no '## Step N' headings" in result.output
+
+
+# ---------------------------------------------------------------------------
+# GUI-06.2.1: derived review state and intentional omission
+# ---------------------------------------------------------------------------
+
+
+def _two_segment_script(step_texts):
+    return NarrationScript(
+        schema_version=1,
+        segments=[
+            ScriptSegment(
+                id=f"seg-{index:03d}",
+                step=index,
+                text=text,
+                status="ready",
+                review_reasons=[],
+                provenance={"kind": "user", "generator": "test"},
+            )
+            for index, text in enumerate(step_texts, 1)
+        ],
+    )
+
+
+def test_ready_segment_with_empty_text_is_effectively_needs_review(tmp_path):
+    project_path = _project(
+        tmp_path,
+        [Action(action="click", selector="#a"), Action(action="click", selector="#b")],
+    )
+    script = _two_segment_script(["Hello.", ""])
+    state = segment_review_state(script.segments[1], project_path)
+    assert state == "needs_review"
+    assert segment_content_problems(script.segments[1], project_path) == [
+        "missing_narration_text"
+    ]
+
+
+def test_ready_segment_with_valid_text_stays_ready(tmp_path):
+    project_path = _project(
+        tmp_path,
+        [Action(action="click", selector="#a"), Action(action="click", selector="#b")],
+    )
+    script = _two_segment_script(["Hello.", "Goodbye."])
+    assert segment_review_state(script.segments[0], project_path) == "ready"
+    assert segment_review_state(script.segments[1], project_path) == "ready"
+    assert segment_content_problems(script.segments[0], project_path) == []
+
+
+def test_needs_review_stays_needs_review_even_with_text(tmp_path):
+    project_path = _project(
+        tmp_path,
+        [Action(action="click", selector="#a")],
+    )
+    script = _two_segment_script(["Hello."])
+    script.segments[0].status = "needs_review"
+    script.segments[0].review_reasons = ["missing_evidence"]
+    assert segment_review_state(script.segments[0], project_path) == "needs_review"
+
+
+def test_uploaded_audio_removed_becomes_needs_review(tmp_path):
+    project_path = _project(
+        tmp_path,
+        [Action(action="click", selector="#a")],
+    )
+    script = _two_segment_script(["Hello."])
+    script.segments[0].uploaded_audio = "narration/step-01/uploaded-abc.audio"
+    assert segment_review_state(script.segments[0], project_path) == "needs_review"
+    assert "uploaded_audio_missing" in segment_review_issues(
+        script.segments[0], project_path
+    )
+
+
+def test_omitted_segment_is_complete_and_excluded_from_blockers(tmp_path):
+    project_path = _project(
+        tmp_path,
+        [Action(action="click", selector="#a"), Action(action="click", selector="#b")],
+    )
+    script = _two_segment_script(["Hello.", ""])
+    script.segments[1].disposition = "omitted"
+    script.segments[1].omission_reason = "self_explanatory"
+    script.segments[1].status = "ready"
+    script.segments[1].review_reasons = []
+
+    assert segment_review_state(script.segments[1], project_path) == "omitted"
+    assert segment_content_problems(script.segments[1], project_path) == []
+    assert segment_review_issues(script.segments[1], project_path) == []
+
+    project = load_project(project_path)
+    blockers = approval_blockers(script, project, project_path.resolve().parent)
+    assert not any("seg-002" in blocker for blocker in blockers)
+
+
+def test_summary_counts_genuinely_ready_and_omitted(tmp_path):
+    project_path = _project(
+        tmp_path,
+        [
+            Action(action="click", selector="#a"),
+            Action(action="click", selector="#b"),
+            Action(action="click", selector="#c"),
+        ],
+    )
+    script = _two_segment_script(["Hello.", "Goodbye.", "Thanks."])
+    script.segments[1].disposition = "omitted"
+    script.segments[1].omission_reason = "on_screen_text"
+    script.segments[1].status = "ready"
+    script.segments[1].review_reasons = []
+    script.segments[2].status = "needs_review"
+    script.segments[2].review_reasons = ["missing_evidence"]
+    write_script(script, script_path(project_path))
+
+    payload = review_script(project_path)
+    assert payload["summary"] == {
+        "segments": 3,
+        "ready": 1,
+        "needs_review": 1,
+        "omitted": 1,
+    }
+    states = {seg["step"]: seg["review_state"] for seg in payload["segments"]}
+    assert states == {1: "ready", 2: "omitted", 3: "needs_review"}
+
+
+def test_legacy_script_without_disposition_defaults_to_required(tmp_path):
+    project_path = _project(
+        tmp_path,
+        [Action(action="click", selector="#a")],
+    )
+    script = _two_segment_script(["Hello."])
+    document = script.model_dump(mode="python")
+    document["segments"][0].pop("disposition", None)
+    document["segments"][0].pop("omission_reason", None)
+    legacy = NarrationScript.model_validate(document)
+    assert legacy.segments[0].disposition == "required"
+    assert legacy.segments[0].omission_reason is None
+
+
+def test_omission_changes_speech_hash_legacy_does_not(tmp_path):
+    project_path = _project(
+        tmp_path,
+        [Action(action="click", selector="#a")],
+    )
+    base = _two_segment_script(["Hello."])
+    base_hash = script_speech_sha256(base, project_path)
+
+    required = _two_segment_script(["Hello."])
+    assert script_speech_sha256(required, project_path) == base_hash
+
+    omitted = _two_segment_script(["Hello."])
+    omitted.segments[0].disposition = "omitted"
+    omitted.segments[0].omission_reason = "self_explanatory"
+    assert script_speech_sha256(omitted, project_path) != base_hash

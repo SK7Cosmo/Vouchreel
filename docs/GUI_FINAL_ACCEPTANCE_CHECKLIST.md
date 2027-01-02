@@ -41,7 +41,7 @@ Guiding principles:
 | GUI-03 Presentation Editor | Implemented (CSS branding preview only, no rendered frames, L-06) | §5 |
 | GUI-04 Verification Editor | Implemented with tests and UI; no dedicated milestone report (L-11); text-only evidence (L-02) | §6 |
 | GUI-05 Render & Export Studio | Implemented as **Export Workspace** (slices GUI-05.1–05.4 and later hardening); provisional status removed | §7 (refined) |
-| GUI-06 Narration Studio | Planned — not implemented; `narration` section disabled/Upcoming | §8 (provisional) |
+| GUI-06 Narration Studio | GUI-06.1 foundation and GUI-06.2 script drafting/editing implemented (enabled workspace, honest empty states, segment editor, unsaved-change guard, read-only review and approval-integrity reporting); approval creation, synthesis, timeline and playback remain planned; acceptance cases unexecuted | §8 (provisional) |
 | GUI-07 Recording Studio | Planned — not implemented; `recording` section disabled/Upcoming | §9 (provisional) |
 | GUI file/dialog foundation (`GUI-File-01` / `GUI-File-02` reference) | Repository/milestone documents contain **no literal `GUI-File-01` or `GUI-File-02` records**. The milestone-recommended "GUI File/Dialog Foundation — Slice 1" (P1: typed dialog outcomes/single-flight/UI-thread dispatch + shared sidecar/font containment) is implemented in `vouchreel/app/dialogs.py` and `vouchreel/app/file_policy.py` (commit `72f2a52`, follow-up `05c1ac5`), with output-root containment hardening in render/verification tests. No separate milestone completion record exists under those IDs; packaged native-picker runtime verification remains outstanding (L-09, R-02). | §2.4 commands, §13, cross-GUI/UX cases |
 | CD-01 / CD-02 / CD-03 audit defects | Remediated in code/tests before this checklist revision (`f8e25a9`, `f8e0a23`, `ba6c8d1`); dedicated acceptance cases added. Remediation test/runtime evidence does not mark the new cases `Passed`. | GUI03-QA-10, GUI04-QA-09, GUI05-QA-06 |
@@ -665,7 +665,7 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 - **Expected result:** Preflight lists real doctor checks and managed-narration readiness/reasons from the saved project, distinguishes blocking failures from advisory warnings, explains why rendering is disabled, and updates on Refresh; unavailable/malformed preflight is never treated as ready and a later successful refresh can restore readiness; render action is enabled only when ready and no active job exists; no hard-coded readiness, no project writes and no automatic render start.
 - **Classification:** A. Automated, B. Manual, C. Integrated
 - **Status:** Planned
-- **Evidence:** `tests/test_app_render.py::test_preflight_ready_environment`, `::test_preflight_uses_saved_project_after_external_edit`, `::test_preflight_missing_required_dependency_is_completed_not_ready`, `::test_preflight_managed_narration_not_ready`, `::test_default_preflight_runner_reuses_doctor_and_is_read_only`, `::test_default_preflight_managed_narration_is_read_only`, `::test_preflight_unavailable_and_malformed_results_are_safe`; `frontend/scripts/exportPresentation.checks.ts` preflight states/action gating (`npm run check:export-presentation`); manual/integrated real Windows preflight and retry to be recorded. **Automation gap:** React preflight rendering and real Windows environment/preflight UI are manual (R-14).
+- **Evidence:** `tests/test_app_render.py::test_preflight_ready_environment`, `::test_preflight_uses_saved_project_after_external_edit`, `::test_preflight_missing_required_dependency_is_completed_not_ready`, `::test_preflight_managed_narration_not_ready`, `::test_default_preflight_runner_reuses_doctor_and_is_read_only`, `::test_default_preflight_managed_narration_is_read_only`, `::test_preflight_unavailable_and_malformed_results_are_safe`; `frontend/scripts/exportPresentation.checks.ts` preflight states/action gating and `narrationBlockerExplanation` CLI-accurate blocker guidance (`npm run check:export-presentation`); navigation-based preflight refresh on section activation (`ExportWorkspace.tsx` section-lifecycle effect); manual/integrated real Windows preflight and retry to be recorded. **Automation gap:** React preflight rendering and real Windows environment/preflight UI are manual (R-14).
 
 ### GUI05-QA-02 — Render as tracked job with truthful stages, fresh run directory and reattachment
 
@@ -749,27 +749,27 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 
 > **PLANNED — TO BE REFINED AFTER IMPLEMENTATION**
 >
-> GUI-06 is not implemented. The `narration` section is currently disabled/Upcoming. Provisional acceptance areas come from GUI-02 recon §15 (GUI-06), `docs/milestones/M2.7_ARCHITECTURE_RECONNAISSANCE.md`, `M2.10_ASSISTED_NARRATION_RECONNAISSANCE.md`, `docs/architecture.md` and narration engine modules/tests.
+> GUI-06.1 implements the Narration Studio workspace foundation (enabled navigation, foundational layout and honest empty states; see `docs/milestones/GUI-06.1_NARRATION_STUDIO_FOUNDATION_REPORT.md`). GUI-06.2 implements auditable script drafting, inspection, text editing, segment review-state resolution, explicit save with optimistic concurrency and read-only engine review findings (see `docs/milestones/GUI-06.2_NARRATION_SCRIPT_DRAFTING_EDITING_REPORT.md`). GUI-06.2.1 adds auditable review semantics (ready is derived from current content, never trusted from stored status), intentional omission (`disposition`/`omission_reason`) kept safely backward compatible, and honest ready/needs-review/omitted summary counts (see `docs/milestones/GUI-06.2.1_NARRATION_REVIEW_SEMANTICS_OMISSION_REPORT.md`). GUI-06.2.2 simplifies the save lifecycle: saving valid narration is explicit acceptance (no separate `Mark ready` action); saving intentional omission persists it as complete (see §11 of `GUI-06.2.1_NARRATION_REVIEW_SEMANTICS_OMISSION_REPORT.md`). GUI-06.2.3 refines the dashboard and workspace navigation: the Dashboard becomes a project command centre with clickable stage cards for Workflow, Narration, Verification, Presentation and Export (see `docs/milestones/GUI-06.2.3_DASHBOARD_NAVIGATION_REFINEMENT_REPORT.md`); Narration Studio opens in overview-first mode (no auto-selected segment); scroll resets to top on major workspace entry. GUI-06.2.4 is a visual-only dashboard polish pass (32px section rhythm, compact hero, recent-row focus/hover affordances, script-vs-attached-audio terminology, de-emphasized production-workflow reference; see `docs/milestones/GUI-06.2.4_DASHBOARD_VISUAL_POLISH_REPORT.md`). A packaged-desktop blank-screen bug (script payload missing engine-computed `review_state`/`review_issues`) was found and fixed during GUI-06.2.1 verification. Approval creation, voice/TTS selection, synthesis, audio import, timeline data and playback are not implemented, so the acceptance cases below remain provisional and unexecuted. Provisional acceptance areas come from GUI-02 recon §15 (GUI-06), `docs/milestones/M2.7_ARCHITECTURE_RECONNAISSANCE.md`, `M2.10_ASSISTED_NARRATION_RECONNAISSANCE.md`, `docs/architecture.md` and narration engine modules/tests.
 
 ### GUI06-QA-01 — Script/segment editor with real status and provenance
 
 - **Scenario:** Open Narration Studio for a project with narration script/config; inspect per-segment status/reasons/provenance; edit/import script and save/reload.
 - **Objective:** Verify script editing round-trips safely and displays only real analysis states.
-- **Preconditions:** Project with narration-relevant script/config; narration engine available; GUI-06 implemented.
+- **Preconditions:** Project with narration-relevant script/config; narration engine available; GUI-06.1/06.2/06.2.1/06.2.2 implemented.
 - **Steps:**
-  1. Inspect segment list and statuses (`fits`, `overflow_blocked`, `needs_review`, etc.).
-  2. Edit/import script text; save; reload.
+  1. Inspect segment list and statuses (`ready`, `needs_review`, `omitted`) plus per-segment provenance, review reasons and overflow policy. No segment is auto-selected on entry — overview is shown first.
+  2. Select a segment to open its editor; edit script text; save; reload and re-check engine statuses/reasons and hash-bound approval state.
   3. Check statuses/reasons match narration analysis for the current project.
-- **Expected result:** Script round-trips through the single validated write path; each segment shows real status/reasons/provenance using the closed engine vocabulary; `needs_review` segments are actionable; no fake text, timings or statuses; empty/unsupported states are honest.
+- **Expected result:** Script round-trips through the single validated write path; each segment shows real status/reasons/provenance using the closed engine vocabulary; `needs_review` segments are actionable; a segment is never presented as Ready when its current content lacks narration text or readable uploaded audio (editing text invalidates acceptance until saved); saving valid narration text is explicit acceptance and returns the segment to Ready; saving empty narration keeps it Needs review; intentional omission is explicit, reversible, keeps identity/mapping, is excluded from synthesis, counts separately in summaries and is clearly distinct from `needs_review`; no fake text, timings or statuses; empty/unsupported states are honest. No separate Mark-ready action exists — Save accepts valid narration. Entering Narration Studio shows the segment list and summary first; selecting a segment opens its inspector.
 - **Classification:** A. Automated, C. Integrated *(provisional)*
 - **Status:** Planned
-- **Evidence:** No implementation yet. Design: GUI-02 recon §15 GUI-06; engine tests `tests/test_narration.py`, `tests/test_narration_script.py`, `tests/test_narration_alignment.py`. Refine after implementation.
+- **Evidence:** Automated implementation evidence (unexecuted acceptance): `tests/test_app_narration.py` application/route tests (including save acceptance, omission/restore, stale-write for disposition), `frontend/scripts/check-narration-draft.mjs` (`npm run check:narration-draft`), engine tests `tests/test_narration.py`, `tests/test_narration_script.py`, `tests/test_narration_alignment.py`; GUI-06.2.1/06.2.2 review-state and omission tests added to `tests/test_narration_script.py` and `tests/test_app_narration.py`. Import remains CLI-only; rendered UI is not browser-automated. Refine after implementation.
 
 ### GUI06-QA-02 — Approval panel and hash-bound invalidation
 
 - **Scenario:** Approve narration, then edit script text (and separately workflow identity) and attempt synthesis.
 - **Objective:** Verify approval is real, hash-bound and cannot be silently reused after changes.
-- **Preconditions:** Synthesizable narration configuration with a valid approval state; GUI-06 implemented.
+- **Preconditions:** Synthesizable narration configuration with a valid approval state; GUI-06.2 script editing implemented; approval UI remains provisional.
 - **Steps:**
   1. Inspect approval panel and `check_approval` output.
   2. Edit script text; observe approval badge and synthesis availability.
@@ -777,7 +777,7 @@ python -m pytest tests/test_app_api.py tests/test_app_projects.py `
 - **Expected result:** `check_approval` result (validity/reasons) is shown verbatim; editing script or workflow identity invalidates approval, shows a stale state and blocks synthesis until explicit re-approval; no auto-approval; engine/voice/TTS config and provider availability (SAPI/sherpa) are displayed honestly.
 - **Classification:** A. Automated, B. Manual *(provisional)*
 - **Status:** Planned
-- **Evidence:** No implementation yet. Design: GUI-02 recon §15 GUI-06 and dependency notes (§12.2: workflow edits invalidate approval); engine narration/approval tests. Refine after implementation.
+- **Evidence:** Partial automated evidence: `tests/test_app_narration.py::test_editing_script_invalidates_hash_bound_approval`, `::test_external_workflow_change_is_visible_in_review`, `::test_saving_text_edit_invalidates_previous_review`; engine approval and review-state tests. Approval panel, explicit re-approval and synthesis gating remain unimplemented in the GUI; rendered UI is not browser-automated. Refine after implementation.
 
 ### GUI06-QA-03 — Synthesis, audio import and playback
 
@@ -929,10 +929,10 @@ Shared lifecycle scenarios are covered once in their primary screen sections: si
 - **Steps:**
   1. Dirty both editors; trigger each leave/close/unload action; cancel then confirm.
   2. Save one editor so only the other is dirty; repeat.
-- **Expected result:** Guard triggers whenever either tracked editor is dirty; cancel keeps drafts intact and stays; confirm leaves/discards as labelled; clean state exits without prompt; `beforeunload` warns while dirty. Confirm current scope: guard currently covers workflow + presentation dirty only (L-04); Export Workspace is read-only (no edits to guard), while future GUI-06/07 editors must add their dirty states. Packaged window-close/`beforeunload` behavior is runtime-unverified (R-01).
+- **Expected result:** Guard triggers whenever a tracked editor is dirty; cancel keeps drafts intact and stays; confirm leaves/discards as labelled; clean state exits without prompt; `beforeunload` warns while dirty. Confirm current scope: guard covers Workflow, Presentation and Narration editors (GUI-06.2); Export Workspace is read-only, while GUI-07 editor state must add its dirty state when implemented. Packaged window-close/`beforeunload` behavior is runtime-unverified (R-01).
 - **Classification:** B. Manual
 - **Status:** Planned
-- **Evidence:** Manual UI walkthrough; `App.tsx` dirty guard wiring and GUI-03 report §3; packaged Windows window-close/beforeunload smoke (R-01). **Automation gap:** dirty-guard behavior is not browser-automated.
+- **Evidence:** Manual UI walkthrough; `App.tsx` dirty guard wiring for Workflow/Presentation/Narration; GUI-03 report §3; packaged Windows window-close/beforeunload smoke (R-01). **Automation gap:** dirty-guard behavior is not browser-automated.
 
 ### XGUI-QA-05 — Shell/project metadata refresh across workspaces
 
@@ -946,7 +946,7 @@ Shared lifecycle scenarios are covered once in their primary screen sections: si
 - **Expected result:** Saved metadata refreshes in workspace/overview/dashboard without stale cache; switching projects loads fresh baselines and does not bleed drafts or job attribution; verification and render execute the saved project file (never unsaved drafts) and report the correct saved-file hash; saving after a run makes the old verification report/render result stale; best-effort refresh errors do not corrupt editor state.
 - **Classification:** B. Manual, C. Integrated
 - **Status:** Planned
-- **Evidence:** `vouchreel/app/verification.py` worker reloads saved file; `vouchreel/app/rendering.py` saved-file hash/staleness; `App.tsx` post-save project refresh; `tests/test_app_api.py` lifecycle/document tests; `tests/test_app_render.py::test_saved_document_hash_staleness_after_project_edit`, `::test_second_attempt_hashes_updated_saved_document`; manual integrated check. **Automation gap:** frontend metadata refresh is not browser-automated; real UI saved-draft exclusion/runtime freshness is unverified (R-04, R-12).
+- **Evidence:** `vouchreel/app/verification.py` worker reloads saved file; `vouchreel/app/rendering.py` saved-file hash/staleness; `App.tsx` post-save project refresh; navigation-based preflight refresh on Export Workspace section activation (`ExportWorkspace.tsx` section-lifecycle effect); `tests/test_app_api.py` lifecycle/document tests; `tests/test_app_render.py::test_saved_document_hash_staleness_after_project_edit`, `::test_second_attempt_hashes_updated_saved_document`; manual integrated check. **Automation gap:** frontend metadata refresh is not browser-automated; real UI saved-draft exclusion/runtime freshness is unverified (R-04, R-12).
 
 ---
 
@@ -1108,13 +1108,13 @@ These are not failures of this unexecuted checklist; they are current implementa
 | L-01 | No automated browser/E2E/WebView2 UI test suite; frontend checks cover pure TS logic plus some source-text regression guards only. | Broad manual/integration burden; see §12.4. |
 | L-02 | Verification evidence is text-only; no artifact endpoint/media viewer, so keyframes/events cannot be opened directly. Architecture increment B2 not implemented. | GUI04-QA-04. Decide whether text-only evidence is accepted for GUI-04 or requires a follow-up. |
 | L-03 | Verification runs cannot be cancelled (no cooperative cancel hook in `verify_project`); concurrent runs refused. | GUI04-QA-08. UI intentionally offers no cancel. |
-| L-04 | App-level dirty guard covers Workflow and Presentation Editors only; Export Workspace is read-only. | GUI01-QA-08, XGUI-QA-04. Future GUI-06/07 editors must add their dirty state. |
+| L-04 | App-level dirty guard covers Workflow, Presentation and Narration Studio editors; Export Workspace is read-only. | GUI01-QA-08, XGUI-QA-04. GUI-07 editor remains to add its dirty state. |
 | L-05 | Workflow Editor edits existing steps only; no add/delete/reorder step controls yet ("Steps can be added in a later editing step"). Architecture recon had proposed structural edits. | GUI02-QA-06. Requires product scope decision. |
 | L-06 | No rendered video/frame preview in Presentation Editor; timeline shows authored holds only; branding preview is CSS swatch using browser fonts, not a rendered frame, and does not load uploaded font file. | GUI03-QA-08, GUI03-QA-07. |
 | L-07 | Custom font upload copies immediately into project `fonts/`; reverting editor removes YAML reference but does not delete copied file (by design to avoid shared-copy loss). | GUI03-QA-06. |
 | L-08 | Remaining upcoming sections (Recording Studio, Narration Studio), Upcoming panels and Overview still display stale wording ("Not available in GUI-1", "only project management is enabled in this milestone", "studio is being assembled", "next milestones"); section copy should be updated as milestones land. Export is enabled in the shell. | GUI01-QA-05, UX-QA-06. No code change in this checklist pass. |
 | L-09 | Native file/folder/font pickers must be verified in a packaged Windows app; direct Python dev launch picker behavior is unverified. The file/dialog foundation (typed outcomes, single-flight, injected UI-thread dispatcher) is covered by unit tests only. | GUI01-QA-02, GUI01-QA-03, GUI03-QA-06; R-02. |
-| L-10 | **Reconciled v1.1 (kept for traceability):** GUI-05 Render / Export Studio is implemented as the Export Workspace (Section 7 finalized). GUI-06 Narration Studio and GUI-07 Recording Studio remain unimplemented; Sections 8–9 are provisional. | Sections 7–9; audit L-10 documentation note resolved here. |
+| L-10 | **Reconciled v1.2 (kept for traceability):** GUI-05 Render / Export Studio is implemented as the Export Workspace (Section 7 finalized). GUI-06 is partially implemented through GUI-06.2 (script drafting/editing; approval/synthesis/timeline remain unimplemented); GUI-07 remains unimplemented; Sections 8-9 are provisional. | Sections 7-9; audit L-10 documentation note resolved here. |
 | L-11 | No dedicated GUI-04 implementation/acceptance report under `docs/milestones/`; verification behavior is documented via code, tests and architecture/M2.8 records. | Section 6 evidence trace; consider adding report during final QA. |
 | L-12 | Verification report discovery honors `output/verification/` and its direct run subdirectories only; reports elsewhere (e.g. CLI default relative to another working directory) are not auto-discovered and the UI says so. | GUI04-QA-01/07. |
 | L-13 | Render jobs cannot be cancelled (no cooperative engine hook); UI offers no cancel/percentage/ETA. Closing the app mid-render interrupts the daemon worker and leaves a non-reusable partial run directory that is ignored or reported as incomplete/failed, never as success. | GUI05-QA-02/04, GUI05-QA-06, XGUI-QA-01, R-04, R-05. User must start a fresh run after restart. |
@@ -1189,6 +1189,7 @@ Sign-off is **pending** until the full checklist is executed on a release build 
 
 | Date | Task | Version | Scope |
 |---|---|---|---|
+| 2027-01-01 | GUI-06.2 | 1.2 | Documentation-only reconciliation of GUI-06 provisional cases and limitations against the implemented Narration Studio script drafting/editing slice. Updates GUI-06 snapshot wording and QA-01/QA-02 automated-evidence references, dirty-guard scope and L-04/L-10; changes no acceptance case status from `Planned` and records no execution pass. |
 | 2027-01-01 | GUI-QA-02 | 1.1 | Documentation-only reconciliation of the checklist against implemented GUI-01–05, the Export Workspace (GUI-05) and the Cross-GUI Lifecycle Audit remediation. Removes GUI-05 provisional/PLANNED status; finalizes GUI-05 cases and evidence references; adds dedicated CD-01 (`GUI03-QA-10`), CD-02 (`GUI04-QA-09`) and CD-03 (`GUI05-QA-06`) cases; refines XGUI/UX coverage and automation/limitation notes; reconciles file/dialog foundation status and L-10; recalculates counts (57→60 cases, all `Planned`). No app code, tests, build, commit or execution pass. |
 | 2026-12-31 | Initial release | 1.0 | Baseline consolidated acceptance checklist for GUI-01–07 with provisional planned sections (57 cases, all `Planned`). |
 

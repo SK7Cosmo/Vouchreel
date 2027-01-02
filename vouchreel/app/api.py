@@ -279,6 +279,30 @@ class _Handler(BaseHTTPRequestHandler):
                     values, expected, branding_expected
                 )
             }
+        if method == "GET" and path == "/api/projects/narration":
+            return {"narration": app.narration.current()}
+        if method == "POST" and path == "/api/projects/narration/draft":
+            return app.narration.draft()
+        if method == "POST" and path == "/api/projects/narration/preview":
+            script = payload.get("script")
+            if not isinstance(script, dict):
+                raise ValidationError("script must be an object", code="invalid_request")
+            return app.narration.preview(script)
+        if method == "POST" and path == "/api/projects/narration/save":
+            script = payload.get("script")
+            if not isinstance(script, dict):
+                raise ValidationError("script must be an object", code="invalid_request")
+            if "scriptSha256" not in payload:
+                raise ValidationError(
+                    "scriptSha256 is required (use null for a new script)",
+                    code="invalid_request",
+                )
+            expected = payload.get("scriptSha256")
+            if expected is not None and not isinstance(expected, str):
+                raise ValidationError(
+                    "scriptSha256 must be a string or null", code="invalid_request"
+                )
+            return {"narration": app.narration.save(script, expected)}
         if method == "GET" and path == "/api/projects/verification":
             return {"verification": app.verification.latest()}
         if method == "POST" and path == "/api/projects/verification/run":

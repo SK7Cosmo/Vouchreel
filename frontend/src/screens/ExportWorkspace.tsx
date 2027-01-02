@@ -15,6 +15,7 @@ import {
   evaluatePreflight,
   formatBytes,
   isKeyframeArtifact,
+  narrationBlockerExplanation,
   openFolderErrorMessage,
   outputFactRows,
   outputNoticeLists,
@@ -38,12 +39,16 @@ import {
 
 interface ExportWorkspaceProps {
   projectName: string;
+  sectionId: string;
 }
 
 const POLL_INTERVAL_MS = 1200;
 const TEXT_PREVIEW_LIMIT = 200_000;
 
-export function ExportWorkspace({ projectName }: ExportWorkspaceProps) {
+export function ExportWorkspace({
+  projectName,
+  sectionId,
+}: ExportWorkspaceProps) {
   const [preflight, setPreflight] = useState<RenderPreflight | null>(null);
   const [preflightLoading, setPreflightLoading] = useState(true);
   const [preflightError, setPreflightError] = useState<string | null>(null);
@@ -110,6 +115,37 @@ export function ExportWorkspace({ projectName }: ExportWorkspaceProps) {
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [polling]);
+
+  // Refresh readiness when the window regains focus so narration configuration,
+  // approval and synthesis changes made in another workspace are picked up
+  // when the user returns to the Export Workspace.
+  useEffect(() => {
+    let disposed = false;
+    const check = async () => {
+      if (disposed || document.hidden) return;
+      void loadPreflight();
+    };
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [loadPreflight]);
+
+  // Refresh readiness when the Export Workspace section becomes active (for
+  // example when navigating back from Narration Studio). Navigation within the
+  // same application window does not reliably fire window focus/visibility
+  // events, so this hooks the section lifecycle directly. A ref tracks whether
+  // we are currently the active section so repeated renders do not re-request.
+  const activeRef = useRef(false);
+  const wasActive = activeRef.current;
+  activeRef.current = sectionId === "export";
+  useEffect(() => {
+    if (sectionId !== "export" || wasActive) return;
+    void loadPreflight();
+  }, [sectionId, wasActive, loadPreflight]);
 
   const preflightView = evaluatePreflight(
     preflight,
@@ -240,6 +276,19 @@ export function ExportWorkspace({ projectName }: ExportWorkspaceProps) {
         loading={preflightLoading}
         onRefresh={() => void loadPreflight()}
       />
+
+      {preflightView.state === "not_ready" &&
+        latest?.run?.status === "succeeded" && !isActive && (
+          <div className="verif-banner verif-banner-info" role="status">
+            <Icon name="check" size={16} />
+            <span className="verif-banner-copy">
+              <strong>A previous render is still available for preview below.</strong>{" "}
+              Starting a new render is blocked while narration is not ready,
+              but the existing completed video and its reports remain available
+              and are not affected by the current blocker.
+            </span>
+          </div>
+        )}
 
       {latestError && (
         <div className="verif-banner verif-banner-error" role="alert">
@@ -379,8 +428,21 @@ function PreflightCard({
                 <strong>Managed narration:</strong>{" "}
                 {preflight.narration.ready
                   ? "ready for rendering."
-                  : preflight.narration.message ||
-                    "not ready for rendering. Review the narration script and approval state."}
+                  : (() => {
+                      const explanation = narrationBlockerExplanation(
+                        preflight.narration,
+                      );
+                      return (
+                        <>
+                          <strong>{explanation.heading}</strong>{" "}
+                          {explanation.body}
+                          <br />
+                          <span className="muted">
+                            {explanation.action}
+                          </span>
+                        </>
+                      );
+                    })()}
                 {preflight.narration.reasons.length > 0 && (
                   <span className="export-narration-reasons">
                     {preflight.narration.reasons.join(" · ")}

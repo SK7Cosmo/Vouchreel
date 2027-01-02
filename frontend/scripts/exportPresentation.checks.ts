@@ -6,6 +6,7 @@ import {
   evaluatePreflight,
   formatBytes,
   isKeyframeArtifact,
+  narrationBlockerExplanation,
   openFolderErrorMessage,
   outputAudioFactText,
   outputFactRows,
@@ -546,6 +547,156 @@ for (const emptyVisual of [
     empty.warnings.length === 0 && empty.notes.length === 0,
     "empty or absent visual warnings and notes create no items",
   );
+}
+
+// ---------------------------------------------------------------------------
+// narrationBlockerExplanation: CLI-accurate, actionable guidance
+// ---------------------------------------------------------------------------
+
+// Approval states are CLI-only; guidance must not point at Narration Studio
+// for approve/synthesize/import-audio actions (GUI-06.2: those are not
+// implemented in the GUI yet).
+function assertCliOnly(explanation: { heading: string; body: string; action: string }): void {
+  const combined = `${explanation.heading} ${explanation.body} ${explanation.action}`;
+  assert(!combined.includes("Narration Studio"), "guidance must not reference Narration Studio for CLI-only actions");
+}
+
+const baseNarration = {
+  state: "not_approved",
+  ready: false,
+  reasons: [],
+  message: null,
+};
+
+// not_approved: approval has never been recorded.
+{
+  const explanation = narrationBlockerExplanation(baseNarration);
+  assert(explanation.heading === "Narration script is not approved.", "not_approved heading");
+  assert(explanation.body.includes("vouchreel narration approve"), "not_approved body references CLI approve");
+  assert(explanation.action.includes("CLI"), "not_approved action references CLI");
+  assertCliOnly(explanation);
+}
+
+// stale: script/workflow changed after approval.
+{
+  const explanation = narrationBlockerExplanation({
+    ...baseNarration,
+    state: "stale",
+  });
+  assert(explanation.heading === "Narration approval is stale.", "stale heading");
+  assert(explanation.body.includes("vouchreel narration approve"), "stale body references CLI approve");
+  assertCliOnly(explanation);
+}
+
+// invalid: approval digest mismatch.
+{
+  const explanation = narrationBlockerExplanation({
+    ...baseNarration,
+    state: "invalid",
+  });
+  assert(explanation.heading === "Narration approval is invalid.", "invalid heading");
+  assert(explanation.body.includes("vouchreel narration approve"), "invalid body references CLI approve");
+  assertCliOnly(explanation);
+}
+
+// Missing audio manifest: synthesize is CLI-only. Use a state that reaches
+// the message-handling branch (not one of the early-return approval states).
+{
+  const explanation = narrationBlockerExplanation({
+    ...baseNarration,
+    state: "approved",
+    message: "narration audio manifest not found",
+  });
+  assert(explanation.heading === "Narration audio has not been synthesized.", "manifest heading");
+  assert(explanation.body.includes("vouchreel narration synthesize"), "manifest body references CLI synthesize");
+  assertCliOnly(explanation);
+}
+
+// Missing audio file: import/synthesize is CLI-only.
+{
+  const explanation = narrationBlockerExplanation({
+    ...baseNarration,
+    state: "approved",
+    message: "audio file is missing: narration/step-01/abc.wav",
+  });
+  assert(explanation.heading === "Narration audio files are missing.", "missing audio heading");
+  assertCliOnly(explanation);
+}
+
+// Hash mismatch: regenerate/re-import is CLI-only.
+{
+  const explanation = narrationBlockerExplanation({
+    ...baseNarration,
+    state: "approved",
+    message: "audio file hash does not match narration/audio.json",
+  });
+  assert(explanation.heading === "Narration audio has changed.", "hash heading");
+  assertCliOnly(explanation);
+}
+
+// Timing/overflow: CLI review + correction.
+{
+  const explanation = narrationBlockerExplanation({
+    ...baseNarration,
+    state: "approved",
+    message: "duration exceeds the available scene window",
+  });
+  assert(explanation.heading === "Narration timing is blocked.", "timing heading");
+  assert(explanation.body.includes("vouchreel narration review"), "timing body references CLI review");
+  assertCliOnly(explanation);
+}
+
+// Mapping incomplete: CLI draft + review.
+{
+  const explanation = narrationBlockerExplanation({
+    ...baseNarration,
+    state: "approved",
+    message: "missing narration segment for workflow step(s)",
+  });
+  assert(explanation.heading === "Narration script mapping is incomplete.", "mapping heading");
+  assert(explanation.body.includes("vouchreel narration draft"), "mapping body references CLI draft");
+  assertCliOnly(explanation);
+}
+
+// Generic fallback: no GUI-specific action. Use a state that reaches message fallback.
+{
+  const explanation = narrationBlockerExplanation({
+    ...baseNarration,
+    state: "approved",
+    message: "unexpected backend blocker",
+  });
+  assert(explanation.heading === "Managed narration is not ready for rendering.", "fallback heading");
+  assertCliOnly(explanation);
+}
+
+// Ready narration: no blocker explanation needed (caller guards on !ready).
+{
+  const explanation = narrationBlockerExplanation({
+    ...baseNarration,
+    state: "approved",
+    ready: true,
+  });
+  assert(explanation.heading === "Managed narration is not ready for rendering.", "fallback for non-blocked states");
+}
+
+// evaluatePreflight label distinguishes new-render readiness from existing render availability.
+{
+  const blocked = evaluatePreflight(
+    {
+      ...baseNarration,
+      checkedAt: "2027-01-01T00:00:00Z",
+      projectSha256: "abc",
+      ready: false,
+      blockingCount: 0,
+      warningCount: 0,
+      checks: [],
+      narration: { ...baseNarration, managed: true, ready: false },
+    },
+    false,
+    null,
+  );
+  assert(blocked.label === "New render blocked", "blocked preflight is labelled 'New render blocked'");
+  assert(blocked.canRender === false, "blocked preflight disables new render");
 }
 
 console.log("export presentation checks passed");

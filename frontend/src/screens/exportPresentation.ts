@@ -61,7 +61,7 @@ export function evaluatePreflight(
     return {
       state: "not_ready",
       canRender: false,
-      label: "Not ready to render",
+      label: "New render blocked",
       detail:
         blocking > 0
           ? `${blocking} blocking check${blocking === 1 ? "" : "s"} must be resolved first.`
@@ -205,6 +205,152 @@ export function openFolderErrorMessage(error: {
     return "The render folder is no longer available.";
   }
   return error.message || "The render folder could not be opened.";
+}
+
+/**
+ * Turns the backend's managed-narration preflight data into an
+ * understandable, actionable explanation of why a new render is blocked.
+ *
+ * The backend reports state/reasons/message from `check_approval` and
+ * `preflight_managed_narration`. This helper translates those into plain
+ * language and tells the user what to do next using the supported CLI
+ * workflow (approval creation, synthesis and audio import are CLI-only;
+ * Narration Studio does not yet approve, synthesize or import audio).
+ */
+export function narrationBlockerExplanation(narration: {
+  state: string;
+  ready: boolean;
+  reasons: string[];
+  message: string | null;
+}): {
+  heading: string;
+  body: string;
+  action: string;
+} {
+  const { state, reasons, message } = narration;
+  const reasonText = reasons.join(" ");
+
+  // Not approved: no approval has been recorded yet. Approval creation is
+  // CLI-only; Narration Studio shows approval state read-only.
+  if (state === "not_approved") {
+    return {
+      heading: "Narration script is not approved.",
+      body:
+        "The narration script exists but has not been approved. " +
+        "Complete the narration review and approve the script using the " +
+        "supported CLI workflow (`vouchreel narration approve`) before starting " +
+        "a managed narration render.",
+      action: "Approve the narration script via the CLI.",
+    };
+  }
+
+  // Stale: script or workflow changed after approval.
+  if (state === "stale") {
+    return {
+      heading: "Narration approval is stale.",
+      body:
+        "The narration script or workflow changed since it was approved. " +
+        "Review and approve the updated script using " +
+        "`vouchreel narration approve` before rendering.",
+      action: "Re-approve the narration script via the CLI.",
+    };
+  }
+
+  // Invalid: approval digest doesn't match contents.
+  if (state === "invalid") {
+    return {
+      heading: "Narration approval is invalid.",
+      body:
+        "The saved approval no longer matches the narration script. " +
+        "Review and approve the script using `vouchreel narration approve` " +
+        "before rendering.",
+      action: "Re-approve the narration script via the CLI.",
+    };
+  }
+
+  // Message-driven blockers from preflight_managed_narration (manifest,
+  // audio, timing, mapping).
+  if (message) {
+    const lower = message.toLowerCase();
+    if (
+      lower.includes("manifest") ||
+      lower.includes("audio manifest") ||
+      reasonText.includes("manifest")
+    ) {
+      return {
+        heading: "Narration audio has not been synthesized.",
+        body:
+          "The narration audio manifest is missing or incomplete. " +
+          "Complete narration synthesis (`vouchreel narration synthesize`) " +
+          "or provide the required audio before rendering.",
+        action: "Synthesize or provide narration audio via the CLI.",
+      };
+    }
+    if (
+      lower.includes("missing") &&
+      (lower.includes("audio") || lower.includes("file"))
+    ) {
+      return {
+        heading: "Narration audio files are missing.",
+        body:
+          "One or more narration audio files referenced by the manifest " +
+          "are missing or unreadable. Import or regenerate the required " +
+          "audio before rendering.",
+        action: "Import or regenerate narration audio via the CLI.",
+      };
+    }
+    if (
+      lower.includes("hash") ||
+      lower.includes("stale") ||
+      lower.includes("modified")
+    ) {
+      return {
+        heading: "Narration audio has changed.",
+        body:
+          "A narration audio file no longer matches its recorded " +
+          "fingerprint. Regenerate or re-import the affected audio before " +
+          "rendering.",
+        action: "Re-synthesize or re-import narration audio via the CLI.",
+      };
+    }
+    if (
+      lower.includes("duration") ||
+      lower.includes("overflow") ||
+      lower.includes("window")
+    ) {
+      return {
+        heading: "Narration timing is blocked.",
+        body:
+          "Narration audio does not fit within its scene window. " +
+          "Review timing and overflow settings using `vouchreel narration " +
+          "review`, then correct the script or audio before rendering.",
+        action: "Correct narration timing via the CLI.",
+      };
+    }
+    if (lower.includes("mapping") || lower.includes("segment")) {
+      return {
+        heading: "Narration script mapping is incomplete.",
+        body:
+          "The narration script does not map to every workflow step. " +
+          "Draft or repair the script using `vouchreel narration draft` " +
+          "and review it with `vouchreel narration review` before rendering.",
+        action: "Repair the narration script mapping via the CLI.",
+      };
+    }
+    // Fall back to the backend message.
+    return {
+      heading: "Managed narration is not ready for rendering.",
+      body: message,
+      action: "Review the narration script and approval state via the CLI, then recheck readiness.",
+    };
+  }
+
+  // Generic fallback.
+  return {
+    heading: "Managed narration is not ready for rendering.",
+    body: "Review the narration script and approval state before rendering.",
+    action: "Resolve the reported issues via the CLI, then recheck readiness.",
+  };
 }
 
 export type ArtifactViewKind = "video" | "image" | "text" | "binary";

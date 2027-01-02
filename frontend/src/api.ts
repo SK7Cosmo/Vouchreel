@@ -10,6 +10,9 @@ import type {
   RenderStartResponse,
   StoredFont,
   VerificationLatest,
+  NarrationCandidateResponse,
+  NarrationScriptPayload,
+  NarrationScriptState,
   WorkflowDocument,
 } from "./types";
 
@@ -214,6 +217,27 @@ export const api = {
     call<DialogOutcome>("/api/dialogs/font", { method: "POST", body: {} }),
   jobs: () => call<{ jobs: JobSummary[] }>("/api/jobs"),
   job: (id: string) => call<{ job: JobSummary }>(`/api/jobs/${encodeURIComponent(id)}`),
+  // GUI-06.2 narration script workspace.
+  narration: () =>
+    call<{ narration: NarrationScriptState }>("/api/projects/narration"),
+  narrationDraft: () =>
+    call<NarrationCandidateResponse>("/api/projects/narration/draft", {
+      method: "POST",
+      body: {},
+    }),
+  narrationPreview: (script: NarrationScriptPayload) =>
+    call<NarrationCandidateResponse>("/api/projects/narration/preview", {
+      method: "POST",
+      body: { script },
+    }),
+  narrationSave: (
+    script: NarrationScriptPayload,
+    scriptSha256: string | null,
+  ) =>
+    call<{ narration: NarrationScriptState }>("/api/projects/narration/save", {
+      method: "POST",
+      body: { script, scriptSha256 },
+    }),
   // Latest GUI-run (or output/verification/) verification report, verbatim.
   verification: () =>
     call<{ verification: VerificationLatest }>("/api/projects/verification"),

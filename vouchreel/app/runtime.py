@@ -9,6 +9,7 @@ from typing import Callable
 from .api import LocalApiServer
 from .dialogs import DialogOutcome, DialogProvider, FileDialogService
 from .jobs import JobManager
+from .narration import NarrationService
 from .projects import ProjectService
 from .rendering import RenderService
 from .verification import VerificationService
@@ -39,6 +40,7 @@ class Application:
         self.token = secrets.token_urlsafe(32)
         self.jobs = JobManager()
         self.projects = ProjectService(recent_path=recent_path)
+        self.narration = NarrationService(self.projects)
         self.verification = VerificationService(
             self.projects, self.jobs, runner=verification_runner
         )

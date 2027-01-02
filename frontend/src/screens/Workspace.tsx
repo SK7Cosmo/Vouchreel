@@ -5,6 +5,7 @@ import { WorkflowEditor } from "./WorkflowEditor";
 import { PresentationEditor } from "./PresentationEditor";
 import { VerificationEditor } from "./VerificationEditor";
 import { ExportWorkspace } from "./ExportWorkspace";
+import { NarrationStudio } from "./NarrationStudio";
 
 interface Props {
   project: ProjectDetail;
@@ -16,6 +17,8 @@ interface Props {
   onWorkflowSaved?: () => void;
   onPresentationDirtyChange?: (dirty: boolean) => void;
   onPresentationSaved?: () => void;
+  onNarrationDirtyChange?: (dirty: boolean) => void;
+  onNarrationSaved?: () => void;
 }
 
 export type SectionId =
@@ -72,7 +75,7 @@ export const workspaceSections: Section[] = [
     label: "Narration Studio",
     short: "Narration Studio",
     icon: "mic",
-    enabled: false,
+    enabled: true,
     eyebrow: "Voice",
     description:
       "Draft, review and approve the script, choose a voice and synthesize narration.",
@@ -135,6 +138,8 @@ export function Workspace({
   onWorkflowSaved,
   onPresentationDirtyChange,
   onPresentationSaved,
+  onNarrationDirtyChange,
+  onNarrationSaved,
 }: Props) {
   void _busy;
   const [copied, setCopied] = useState(false);
@@ -237,6 +242,16 @@ export function Workspace({
             onDirtyChange={onWorkflowDirtyChange}
             onSaved={onWorkflowSaved}
           />
+        ) : section.id === "narration" ? (
+          <NarrationStudio
+            key={project.path}
+            projectName={project.name}
+            stepCount={project.stepCount}
+            narratedStepCount={stats.narrated}
+            workflow={project.workflow}
+            onDirtyChange={onNarrationDirtyChange}
+            onSaved={onNarrationSaved}
+          />
         ) : section.id === "preview" ? (
           <PresentationEditor
             projectName={project.name}
@@ -252,7 +267,7 @@ export function Workspace({
             onOpenWorkflowStep={openWorkflowStep}
           />
         ) : section.id === "export" ? (
-          <ExportWorkspace projectName={project.name} />
+          <ExportWorkspace sectionId={sectionId} projectName={project.name} />
         ) : (
           <Upcoming section={section} />
         )}
@@ -311,7 +326,7 @@ function Overview({
         <article className="stat-card">
           <span className="card-kicker">Narration</span>
           <strong className="stat-value">{stats.narrated}</strong>
-          <span className="stat-note">Steps with narration audio</span>
+          <span className="stat-note">Steps with attached audio</span>
         </article>
         <article className="stat-card">
           <span className="card-kicker">Configuration</span>

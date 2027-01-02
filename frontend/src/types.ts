@@ -165,6 +165,99 @@ export type DialogOutcome =
   | { outcome: "cancelled" }
   | { outcome: "failed"; code: string; message: string };
 
+export interface NarrationGenerator {
+  mode: "evidence" | "user" | "mixed";
+  name: string;
+}
+
+export interface NarrationEvidenceRef {
+  kind: string;
+  source: string;
+  event_index: number | null;
+  time: number | null;
+}
+
+export interface NarrationProvenance {
+  kind: "evidence" | "user" | "ai_assisted" | "uploaded_audio" | "existing_caption";
+  generator: string | null;
+  evidence: NarrationEvidenceRef[];
+}
+
+export interface NarrationSegment {
+  id: string;
+  step: number;
+  text: string;
+  status: "ready" | "needs_review";
+  review_reasons: string[];
+  overflow: "block" | "spill";
+  provenance: NarrationProvenance;
+  uploaded_audio: string | null;
+  // Additive omission extension. Required segments keep their pre-omission
+  // shape; omitted segments keep identity and are excluded from synthesis.
+  disposition: "required" | "omitted";
+  omission_reason:
+    | "self_explanatory"
+    | "transition_only"
+    | "on_screen_text"
+    | "other"
+    | null;
+  /** Effective review state after applying completeness rules to stored status. */
+  review_state: "ready" | "needs_review" | "omitted";
+  /** Reasons explaining the effective review state. */
+  review_issues: string[];
+}
+
+export interface NarrationScriptPayload {
+  schema_version: 1;
+  generator: NarrationGenerator;
+  segments: NarrationSegment[];
+}
+
+export interface NarrationApprovalState {
+  state: "approved" | "not_approved" | "stale" | "invalid";
+  reasons: string[];
+}
+
+export interface NarrationReviewSegment extends NarrationSegment {
+  /** Workflow action at the same 1-based step, or null when out of range. */
+  action: string | null;
+}
+
+/** Narration review payload from the engine, copied verbatim plus blockers. */
+export interface NarrationReview {
+  project: string;
+  script: string;
+  schema_version: 1;
+  generator: NarrationGenerator;
+  approval: NarrationApprovalState;
+  mapping_valid: boolean;
+  validation_errors: string[];
+  blockers: string[];
+  summary: {
+    segments: number;
+    ready: number;
+    needs_review: number;
+    omitted: number;
+  };
+  segments: NarrationReviewSegment[];
+}
+
+/** GET/POST state for narration/script.yaml. */
+export interface NarrationScriptState {
+  available: boolean;
+  scriptPath: string;
+  /** SHA-256 of the script file, or null when no file exists. */
+  scriptSha256: string | null;
+  script: NarrationScriptPayload | null;
+  review: NarrationReview | null;
+}
+
+/** Draft and preview responses include the candidate script and review. */
+export interface NarrationCandidateResponse {
+  script: NarrationScriptPayload;
+  review: NarrationReview;
+}
+
 export interface ProjectPreview {
   ok: boolean;
   name: string;
