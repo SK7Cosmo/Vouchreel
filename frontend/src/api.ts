@@ -1,18 +1,24 @@
 import type {
   AppInfo,
   DialogOutcome,
+  EngineInfo,
   JobSummary,
+  NarrationCandidateResponse,
+  NarrationScriptPayload,
+  NarrationScriptState,
+  NarrationTtsState,
+  NarrationApproveResponse,
+  NarrationSynthesisStatus,
   ProjectDetail,
   ProjectPreview,
   RecentProject,
   RenderLatest,
   RenderPreflight,
   RenderStartResponse,
+  SapiVoice,
   StoredFont,
+  TtsConfig,
   VerificationLatest,
-  NarrationCandidateResponse,
-  NarrationScriptPayload,
-  NarrationScriptState,
   WorkflowDocument,
 } from "./types";
 
@@ -237,6 +243,44 @@ export const api = {
     call<{ narration: NarrationScriptState }>("/api/projects/narration/save", {
       method: "POST",
       body: { script, scriptSha256 },
+    }),
+  // GUI-06.3.1 narration engine configuration.
+  narrationTts: () =>
+    call<NarrationTtsState>("/api/projects/narration/tts"),
+  narrationEngines: () =>
+    call<{ engines: EngineInfo[] }>("/api/projects/narration/engines"),
+  narrationVoices: () =>
+    call<{ voices: SapiVoice[]; error?: string }>(
+      "/api/projects/narration/voices",
+    ),
+  narrationValidateTts: (config: Record<string, unknown>) =>
+    call<{ config: TtsConfig }>("/api/projects/narration/tts/validate", {
+      method: "POST",
+      body: { config },
+    }),
+  narrationSaveTts: (
+    config: Record<string, unknown>,
+    documentSha256: string | null,
+  ) =>
+    call<NarrationTtsState>("/api/projects/narration/tts/save",
+      {
+        method: "POST",
+        body: { config, documentSha256 },
+      },
+    ),
+  // GUI-06.3.2 narration approval lifecycle.
+  narrationApprove: () =>
+    call<NarrationApproveResponse>("/api/projects/narration/approve", {
+      method: "POST",
+      body: {},
+    }),
+  // GUI-06.3.3 narration synthesis.
+  narrationSynthesis: () =>
+    call<NarrationSynthesisStatus>("/api/projects/narration/synthesis"),
+  narrationSynthesize: () =>
+    call<{ job: JobSummary }>("/api/projects/narration/synthesize", {
+      method: "POST",
+      body: {},
     }),
   // Latest GUI-run (or output/verification/) verification report, verbatim.
   verification: () =>

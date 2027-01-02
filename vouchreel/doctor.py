@@ -706,11 +706,26 @@ def tts_diagnostics(project_path: str | Path | None = None) -> list[Diagnostic]:
             if approval_file.is_file():
                 try:
                     approval = load_approval(approval_file)
-                    if approval.tts is not None and approval.tts.engine == "sapi":
-                        configured_voice = approval.tts.voice
+                    # Diagnostics reflect the synthesis configuration in
+                    # effect now (project document first, legacy approval
+                    # snapshot as fallback), matching synthesis resolution.
+                    from .config import load_project as _load_project
+                    from .narration_script import resolve_synthesis_tts
+
+                    try:
+                        _project = _load_project(Path(project_path))
+                        _tts = resolve_synthesis_tts(
+                            _project,
+                            approval,
+                            Path(project_path).resolve().parent,
+                        )
+                    except Exception:
+                        _tts = approval.tts
+                    if _tts is not None and _tts.engine == "sapi":
+                        configured_voice = _tts.voice
                         needs_tts = True
-                    elif approval.tts is not None and approval.tts.engine == "sherpa":
-                        sherpa_tts = approval.tts
+                    elif _tts is not None and _tts.engine == "sherpa":
+                        sherpa_tts = _tts
                         needs_tts = True
                 except Exception:
                     pass
@@ -781,10 +796,10 @@ def tts_diagnostics(project_path: str | Path | None = None) -> list[Diagnostic]:
                 Diagnostic(
                     WARNING,
                     "Optional SAPI5 TTS",
-                    f"Approved SAPI5 voice {configured_voice!r} is not installed; "
+                    f"Configured SAPI5 voice {configured_voice!r} is not installed; "
                     f"available voices: {available}.",
-                    "Install the approved voice or re-approve the narration with "
-                    "one of the available voices. No fallback voice is used.",
+                    "Install the configured voice or select one of the available "
+                    "voices in the narration configuration. No fallback voice is used.",
                 )
             ]
     return [

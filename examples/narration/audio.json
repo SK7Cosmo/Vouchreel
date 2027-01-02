@@ -1,0 +1,236 @@
+{
+  "schema_version": 1,
+  "segments": {
+    "seg-001": {
+      "audio": "narration/step-01/seg-001-621d7bcf59f8.wav",
+      "audio_sha256": "a82c8e8bf6c0ad07178664897c841724fb91cc9d443bfb8643e45bb68cde7e8b",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 3.08,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 1,
+      "synthesis_key": "621d7bcf59f80bb6a8a8cf0fce1b6224666fd33a24925694b35f0e0b7c765fab",
+      "text_sha256": "b7fe9182e11c50038ba93b5b3bdbf5b376f635fe1a98d7f1ef3cc5e5aa916290",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    },
+    "seg-002": {
+      "audio": "narration/step-02/seg-002-bb691fc523b8.wav",
+      "audio_sha256": "44df96945e0a18adc05b2cf12f3004afae515286705be759574b993707a44a7c",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 3.3,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 2,
+      "synthesis_key": "bb691fc523b881cb2d0a4fcc4209ce4355d40a546541ec0f1563308b0db21143",
+      "text_sha256": "6dd2e4b681908275e327c123ffcc498e7a506d8a83e2513f09aa33dfc33abc45",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    },
+    "seg-003": {
+      "audio": "narration/step-03/seg-003-8411d1d9b7d8.wav",
+      "audio_sha256": "c7c23b9630f2236abb093a3dc2f8f23b73c740a5a73a23d000c175e2485fa53c",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 3.56,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 3,
+      "synthesis_key": "8411d1d9b7d83bf625801b7f190f7c8b1fed4076080188c8c1040e474ff1e17e",
+      "text_sha256": "23a8e6d7f0bce28f25aeac2369ca5867c4a8e13577a7d42aa96b118b0c174d14",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    },
+    "seg-004": {
+      "audio": "narration/step-04/seg-004-7750f94de3d8.wav",
+      "audio_sha256": "bce09a19dd3728a5bb54ac03681cdc65dedd8cffa2ee919574d3ab59a2dc37c6",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 3.85,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 4,
+      "synthesis_key": "7750f94de3d8bc2939919f2c1618d1d003ec9fa37016191fc1ef45c0ad306e9b",
+      "text_sha256": "6845a3099116781f7a17c1e9dc202b934606e6e9ac1409a5676994931e17d62c",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    },
+    "seg-005": {
+      "audio": "narration/step-05/seg-005-b9d2e3dfa063.wav",
+      "audio_sha256": "e1e88bf3f639be89e0018880dc1a691fdc5b0f00c7d8546a7424d0272fe8584e",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 4.17,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 5,
+      "synthesis_key": "b9d2e3dfa06328d4e2e387354fb289a8f0c1bab1ddbbc52c28a11cb25dcd6c40",
+      "text_sha256": "a4afe9b194f1f4652ebdce0beae04f87f5de91e77bd9f356c062930952c3d929",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    },
+    "seg-006": {
+      "audio": "narration/step-06/seg-006-1edd66df8bce.wav",
+      "audio_sha256": "7bf0694da2dca21081f5e6f1f0642cf849ed18f6d5f5ed6977f094a7a9ea9701",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 3.69,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 6,
+      "synthesis_key": "1edd66df8bcea142407306e2167127277b02a6039ff0581e80b9912724afd9c7",
+      "text_sha256": "45340572d8524d74e62e50a4afd325d66c5c47eeaffc794bace7a1a1cea55c11",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    },
+    "seg-007": {
+      "audio": "narration/step-07/seg-007-1ab76f72681a.wav",
+      "audio_sha256": "798e2b8c9d9bae9b9b9b7743e963c5a5df9f361c92bc40c4f9459ae48eb4175d",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 3.39,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 7,
+      "synthesis_key": "1ab76f72681aa12b7ef8e6f6ff3b81b5040caa0a3f08a5e91fb0999524a3ef8b",
+      "text_sha256": "a6b52e4f3a697220c7bf561a58e45046ee1b952263b7b88c80c682c4a226ef98",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    },
+    "seg-008": {
+      "audio": "narration/step-08/seg-008-801898ddbf9f.wav",
+      "audio_sha256": "8cd75e15b3b7ee7e975a514fb4d0d24ccdc00a3c95e3f16140291b232c58848e",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 3.35,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 8,
+      "synthesis_key": "801898ddbf9fcc30747a1613ce1c03e705b543e1a02034fa667ff188ecaef162",
+      "text_sha256": "bbdab1a7a4646b0141c59ca0e5f1b813848d3da77bcaa75bc0aef861abb7d743",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    },
+    "seg-009": {
+      "audio": "narration/step-09/seg-009-c87baecddf78.wav",
+      "audio_sha256": "92ef3ae1e2bc2b270a2922ddd10f8a9f21003abc6803ff86cb36877c5749a6ec",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 3.62,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 9,
+      "synthesis_key": "c87baecddf78bdb2c2bdb10db9dafbdf177345202d066224599a6f4b4555e144",
+      "text_sha256": "4eaad2d46a2c55e3a1f71219a5291826cb9db0bdeff256f49c87c1c939b2889c",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    },
+    "seg-010": {
+      "audio": "narration/step-10/seg-010-be92aa70d220.wav",
+      "audio_sha256": "40bd3a777e438d34e720d60e1f44a2e522501bf0cef763dc90967d4a9ee42948",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 2.81,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 10,
+      "synthesis_key": "be92aa70d22063cce3d21c521d1b741d417ea003dc1f0c52e0b432e5f8a51271",
+      "text_sha256": "7228027b274302b67de2816c3fb174690c9560c3f9e3fb76068cd574075d7110",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    },
+    "seg-011": {
+      "audio": "narration/step-11/seg-011-7a6714970914.wav",
+      "audio_sha256": "81e5aac0775d9e521ae21dec78b35fc537a271f065491e9b4d9f6d79357f0352",
+      "channels": 1,
+      "codec": "pcm_s16le",
+      "duration_s": 3.53,
+      "engine": "sapi",
+      "options": {
+        "rate": 201,
+        "volume": 1
+      },
+      "provider_spec": null,
+      "sample_rate": 22050,
+      "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f",
+      "source": "generated",
+      "status": "cached",
+      "step": 11,
+      "synthesis_key": "7a671497091472059cfef167e8fa6a3b34550c6e8a5f7dd51c8fbda8711ac740",
+      "text_sha256": "484c88f2296d603b022d888c62df3fb00fa6f9ef6fadfd97211c5d79ffa464ad",
+      "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0"
+    }
+  }
+}

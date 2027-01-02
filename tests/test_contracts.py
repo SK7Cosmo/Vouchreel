@@ -454,6 +454,7 @@ def test_configuration_defaults_are_frozen():
         "audio": AudioOptions().model_dump(),
         "context_selector": "dialog:modal",
         "capture": {"semantics": "none", "max_text": 120},
+        "tts": None,
     }
 
 

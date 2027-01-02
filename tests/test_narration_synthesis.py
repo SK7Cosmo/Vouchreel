@@ -168,6 +168,80 @@ def _install_provider(monkeypatch, name: str, provider) -> str:
     return f"{name}:provider"
 
 
+def _omitted_segment(index: int) -> ScriptSegment:
+    return ScriptSegment(
+        id=f"seg-{index:03d}",
+        step=index,
+        text="",
+        status="ready",
+        review_reasons=[],
+        provenance={"kind": "user", "generator": "test"},
+        disposition="omitted",
+        omission_reason="self_explanatory",
+    )
+
+
+def test_synthesize_excludes_omitted_segments(tmp_path, monkeypatch):
+    """Omitted segments produce no audio, no manifest entry, no narration path."""
+    from vouchreel.narration_alignment import preflight_managed_narration
+
+    project_path = _project(
+        tmp_path,
+        [
+            Action(action="wait", caption="Hello."),
+            Action(action="wait", caption="Skipped on screen."),
+        ],
+    )
+    required = _script(["Hello."]).segments[0]
+    write_script(
+        NarrationScript(schema_version=1, segments=[required, _omitted_segment(2)]),
+        script_path(project_path),
+    )
+    fake = RecordingProvider()
+    spec = _install_provider(monkeypatch, "an2_omitted_provider", fake)
+    _approve_provider(project_path, spec)
+
+    result = synthesize_project(project_path)
+    assert result.generated == 1
+    assert result.omitted == 1
+    assert result.to_dict()["counts"]["omitted"] == 1
+    assert [entry["segment_id"] for entry in result.segments] == ["seg-001"]
+    assert len(fake.calls) == 1
+
+    manifest = load_audio_manifest(audio_manifest_path(project_path))
+    assert set(manifest.segments) == {"seg-001"}
+
+    loaded = load_project(project_path)
+    assert loaded.workflow[0].narration is not None
+    assert loaded.workflow[1].narration is None
+
+    # Render preflight accepts the omitted segment without audio.
+    outcome = preflight_managed_narration(project_path, loaded)
+    assert outcome["approval_state"]["state"] == "approved"
+
+
+def test_synthesize_all_omitted_without_tts(tmp_path):
+    """An all-omitted approved script needs no TTS config or audio manifest."""
+    from vouchreel.narration_alignment import preflight_managed_narration
+
+    project_path = _project(tmp_path, [Action(action="wait", caption="Hello.")])
+    write_script(
+        NarrationScript(schema_version=1, segments=[_omitted_segment(1)]),
+        script_path(project_path),
+    )
+    approve_script(project_path)  # legacy no-TTS approval
+    # Missing audio is not a universal export blocker when no narration is
+    # required: preflight accepts the all-omitted approved script.
+    loaded = load_project(project_path)
+    outcome = preflight_managed_narration(project_path, loaded)
+    assert outcome["approval_state"]["state"] == "approved"
+    result = synthesize_project(project_path)
+    assert (result.generated, result.uploaded, result.reused_cache) == (0, 0, 0)
+    assert result.omitted == 1
+    assert result.segments == ()
+    assert load_audio_manifest(audio_manifest_path(project_path)).segments == {}
+
+
 class RecordingProvider:
     """Deterministic fake NarrationProvider that writes genuine WAV files."""
 
@@ -319,9 +393,12 @@ def test_approval_records_tts_and_detects_settings_changes(tmp_path):
     changed = create_tts_config(
         engine="sapi", voice="Fake Voice", options={"rate": 180}
     )
+    # GUI-06.3.2: synthesis settings are deliberately decoupled from approval
+    # freshness.  A different TTS configuration does not stale approval of
+    # unchanged content (direct legacy callers passing ``tts=`` included);
+    # it changes the synthesis settings digest / audio freshness instead.
     stale = check_approval(project_path, project, script, tts=changed)
-    assert stale["state"] == "stale"
-    assert stale["reasons"] == ["approved TTS settings have changed"]
+    assert stale == {"state": "approved", "reasons": []}
 
     # Changing settings through approval changes the approval digest and
     # leaves the script/workflow hashes intact.
@@ -360,6 +437,113 @@ def test_approval_settings_tampering_is_invalid_and_an1_shape_is_preserved(tmp_p
     assert state["state"] == "invalid"
     with pytest.raises(NarrationScriptError, match="settings_sha256"):
         load_approval(approval_path(project_path))
+
+
+# ---------------------------------------------------------------------------
+# GUI-06.3.2: approval / synthesis-configuration decoupling
+# ---------------------------------------------------------------------------
+
+
+def test_synthesis_key_changes_with_voice_rate_volume_and_model_settings():
+    """Audio freshness identity tracks synthesis settings, not approval."""
+    from vouchreel.narration import synthesis_key_for
+
+    base = create_tts_config(
+        engine="sapi", voice="Fake Voice", options={"rate": 170, "volume": 0.9}
+    )
+    _, base_key = synthesis_key_for("Hello.", base)
+    variants = [
+        create_tts_config(engine="sapi", voice="Fake Voice", options={"rate": 180, "volume": 0.9}),
+        create_tts_config(engine="sapi", voice="Fake Voice", options={"rate": 170, "volume": 0.8}),
+        create_tts_config(engine="sapi", voice="Other Voice", options={"rate": 170, "volume": 0.9}),
+    ]
+    for changed in variants:
+        assert changed.settings_sha256 != base.settings_sha256
+        assert synthesis_key_for("Hello.", changed)[1] != base_key
+    # Same settings reproduce the same freshness identity.
+    same = create_tts_config(
+        engine="sapi", voice="Fake Voice", options={"rate": 170, "volume": 0.9}
+    )
+    assert synthesis_key_for("Hello.", same) == synthesis_key_for("Hello.", base)
+
+
+def test_project_tts_change_keeps_approval_and_regenerates_stale_audio(tmp_path, monkeypatch):
+    """Changing project WPM/voice keeps approval valid; synthesis uses the
+    new configuration and regenerates instead of reusing stale audio."""
+    from vouchreel.config import NarrationTtsConfig
+
+    project_path = _project(tmp_path, [Action(action="wait", caption="Hello.")])
+    write_script(_script(["Hello."]), script_path(project_path))
+    fake = RecordingProvider()
+    spec = _install_provider(monkeypatch, "an2_decoupled_provider", fake)
+    first_tts = _approve_provider(project_path, spec, voice="Narrator One")
+
+    first = synthesize_project(project_path)
+    assert first.generated == 1
+    assert first.voice == "Narrator One"
+    assert len(fake.calls) == 1
+
+    # Re-synthesis with unchanged settings reuses the cache.
+    again = synthesize_project(project_path)
+    assert again.reused_cache == 1
+    assert len(fake.calls) == 1
+
+    # Change only the project-level synthesis configuration (voice).
+    project = load_project(project_path)
+    second_tts = create_tts_config(engine="provider", provider_spec=spec, voice="Narrator Two")
+    project.tts = NarrationTtsConfig(
+        engine="provider",
+        provider_spec=spec,
+        voice="Narrator Two",
+        settings_sha256=second_tts.settings_sha256,
+    )
+    project_path.write_text(dump_project(project), encoding="utf-8")
+
+    # Approval of unchanged content remains valid (no re-approval needed)...
+    project = load_project(project_path)
+    script = load_script(script_path(project_path))
+    assert check_approval(project_path, project, script) == {
+        "state": "approved",
+        "reasons": [],
+    }
+    # ...the approval snapshot still records the settings at approval time.
+    assert load_approval(approval_path(project_path)).tts == first_tts
+
+    # Synthesis now renders with the current configuration and regenerates.
+    second = synthesize_project(project_path)
+    assert second.generated == 1
+    assert second.reused_cache == 0
+    assert second.voice == "Narrator Two"
+    assert second.segments[0]["settings_sha256"] == second_tts.settings_sha256
+    assert len(fake.calls) == 2
+
+
+def test_legacy_approvals_remain_valid_under_content_binding_only(tmp_path):
+    """Legacy approval shapes load and stay content-bound; tampering the
+    recorded snapshot remains invalid (no silently weaker validation)."""
+    project_path = _project(tmp_path, [Action(action="wait", caption="Hello.")])
+    write_script(_script(["Hello."]), script_path(project_path))
+    project = load_project(project_path)
+    script = load_script(script_path(project_path))
+
+    # AN-1 shape: no tts snapshot at all.
+    approve_script(project_path)
+    assert check_approval(project_path, project, script)["state"] == "approved"
+
+    # Snapshot shape: valid while script/workflow match, whatever the
+    # current project synthesis configuration is.
+    config = create_tts_config(engine="sapi", voice="Fake Voice", options={"rate": 170})
+    approve_script(project_path, tts=config)
+    assert check_approval(project_path, project, script)["state"] == "approved"
+
+    # Tampering with the recorded snapshot still breaks the approval digest.
+    raw = json.loads(approval_path(project_path).read_text(encoding="utf-8"))
+    raw["tts"]["voice"] = "Tampered Voice"
+    raw["tts"]["settings_sha256"] = create_tts_config(
+        engine="sapi", voice="Tampered Voice", options={"rate": 170}
+    ).settings_sha256
+    approval_path(project_path).write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+    assert check_approval(project_path, project, script)["state"] == "invalid"
 
 
 # ---------------------------------------------------------------------------
@@ -854,6 +1038,7 @@ def test_synthesize_generated_audio_manifest_yaml_and_counts(tmp_path, monkeypat
         "generated": 2,
         "uploaded": 0,
         "reused_cache": 0,
+        "omitted": 0,
     }
     assert payload["manifest"] == "narration/audio.json"
     assert [entry["segment_id"] for entry in payload["segments"]] == [
@@ -1021,13 +1206,14 @@ def test_synthesize_engine_change_uses_approved_sapi_adapter_and_invalidates_cac
         engine="sapi", voice="Fake SAPI Voice", options={"rate": 170}
     )
     approve_script(project_path, tts=sapi_config)
+    # GUI-06.3.2: a different synthesis configuration does not stale approval.
     stale = check_approval(
         project_path,
         load_project(project_path),
         load_script(script_path(project_path)),
         tts=create_tts_config(engine="sapi", voice="Other Voice"),
     )
-    assert stale["state"] == "stale"
+    assert stale == {"state": "approved", "reasons": []}
 
     second = synthesize_project(project_path)
     assert second.generated == 1
@@ -1476,6 +1662,7 @@ def test_narration_cli_approve_synthesize_outputs_and_json(tmp_path, monkeypatch
         "generated": 0,
         "uploaded": 0,
         "reused_cache": 2,
+        "omitted": 0,
     }
     assert payload["engine"] == "provider"
     assert payload["voice"] == "CLI Voice"

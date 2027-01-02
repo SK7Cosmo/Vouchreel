@@ -1,6 +1,6 @@
 import math
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import yaml
@@ -148,6 +148,26 @@ class AudioOptions(StrictModel):
     narration_volume: float = Field(default=1.0, ge=0, le=1)
 
 
+class NarrationTtsConfig(StrictModel):
+    """Persisted text-to-speech engine configuration for narration.
+
+    Stored as a top-level ``tts`` mapping in the project YAML document.
+    Validation of engine-specific constraints (for example sherpa requiring
+    model directory, speaker ID and lexicon) is performed by
+    ``vouchreel.narration_script.create_tts_config`` at approval time;
+    this model only enforces field types and the settings digest format.
+    """
+
+    engine: Literal["sapi", "sherpa", "provider"] = "sapi"
+    provider_spec: str | None = None
+    voice: str | None = None
+    model_dir: str | None = None
+    speaker_id: int | None = None
+    lexicon: list[str] | None = None
+    options: dict[str, Any] = Field(default_factory=dict)
+    settings_sha256: str | None = None
+
+
 class Project(StrictModel):
     url: str
     browser_channel: str | None = None
@@ -158,6 +178,7 @@ class Project(StrictModel):
     branding: Branding = Field(default_factory=Branding)
     visuals: Visuals = Field(default_factory=Visuals)
     audio: AudioOptions = Field(default_factory=AudioOptions)
+    tts: NarrationTtsConfig | None = None
     # Element that represents application context (a modal or other layer).
     context_selector: str = "dialog:modal"
     capture: CaptureOptions = Field(default_factory=CaptureOptions)

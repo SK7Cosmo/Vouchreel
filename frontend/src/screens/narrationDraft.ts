@@ -3,6 +3,15 @@ import type {
   NarrationSegment,
 } from "../types";
 
+/**
+ * SAPI5 provider defaults, as applied by pyttsx3 when no explicit rate/volume
+ * is configured in the approved TTS options.  The GUI pre-fills these values
+ * (still editable); unset options are not sent to the backend, so backend
+ * semantics are unchanged.
+ */
+export const SAPI5_DEFAULT_RATE_WPM = 200;
+export const SAPI5_DEFAULT_VOLUME = 1.0;
+
 /** Backend issues are emitted with a 1-based segment position. */
 export interface BackendIssue {
   segmentIndex: number | null;

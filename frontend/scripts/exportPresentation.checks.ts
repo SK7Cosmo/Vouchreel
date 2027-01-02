@@ -553,12 +553,19 @@ for (const emptyVisual of [
 // narrationBlockerExplanation: CLI-accurate, actionable guidance
 // ---------------------------------------------------------------------------
 
-// Approval states are CLI-only; guidance must not point at Narration Studio
-// for approve/synthesize/import-audio actions (GUI-06.2: those are not
-// implemented in the GUI yet).
+// Approval states (not_approved, stale, invalid) can now be resolved through
+// Narration Studio (GUI-06.3.2); guidance points at the GUI first while
+// retaining the CLI as an alternative. Synthesis, audio import and mapping
+// remain CLI-only and must not reference Narration Studio.
 function assertCliOnly(explanation: { heading: string; body: string; action: string }): void {
   const combined = `${explanation.heading} ${explanation.body} ${explanation.action}`;
   assert(!combined.includes("Narration Studio"), "guidance must not reference Narration Studio for CLI-only actions");
+}
+
+function assertGuiApproval(explanation: { heading: string; body: string; action: string }): void {
+  const combined = `${explanation.heading} ${explanation.body} ${explanation.action}`;
+  assert(combined.includes("Narration Studio"), "guidance must reference Narration Studio for GUI-resolvable approval states");
+  assert(combined.includes("vouchreel narration approve"), "guidance must retain the CLI fallback");
 }
 
 const baseNarration = {
@@ -568,13 +575,14 @@ const baseNarration = {
   message: null,
 };
 
-// not_approved: approval has never been recorded.
+// not_approved: approval can now be created in Narration Studio.
 {
   const explanation = narrationBlockerExplanation(baseNarration);
   assert(explanation.heading === "Narration script is not approved.", "not_approved heading");
-  assert(explanation.body.includes("vouchreel narration approve"), "not_approved body references CLI approve");
-  assert(explanation.action.includes("CLI"), "not_approved action references CLI");
-  assertCliOnly(explanation);
+  assert(explanation.body.includes("Narration Studio"), "not_approved body references GUI approval");
+  assert(explanation.body.includes("vouchreel narration approve"), "not_approved body retains CLI fallback");
+  assert(explanation.action.includes("Narration Studio"), "not_approved action references GUI approval");
+  assertGuiApproval(explanation);
 }
 
 // stale: script/workflow changed after approval.
@@ -584,8 +592,10 @@ const baseNarration = {
     state: "stale",
   });
   assert(explanation.heading === "Narration approval is stale.", "stale heading");
-  assert(explanation.body.includes("vouchreel narration approve"), "stale body references CLI approve");
-  assertCliOnly(explanation);
+  assert(explanation.body.includes("Narration Studio"), "stale body references GUI approval");
+  assert(explanation.body.includes("vouchreel narration approve"), "stale body retains CLI fallback");
+  assert(explanation.action.includes("Narration Studio"), "stale action references GUI approval");
+  assertGuiApproval(explanation);
 }
 
 // invalid: approval digest mismatch.
@@ -595,11 +605,14 @@ const baseNarration = {
     state: "invalid",
   });
   assert(explanation.heading === "Narration approval is invalid.", "invalid heading");
-  assert(explanation.body.includes("vouchreel narration approve"), "invalid body references CLI approve");
-  assertCliOnly(explanation);
+  assert(explanation.body.includes("Narration Studio"), "invalid body references GUI approval");
+  assert(explanation.body.includes("vouchreel narration approve"), "invalid body retains CLI fallback");
+  assert(explanation.action.includes("Narration Studio"), "invalid action references GUI approval");
+  assertGuiApproval(explanation);
 }
 
-// Missing audio manifest: synthesize is CLI-only. Use a state that reaches
+// Missing audio manifest: synthesis is available in Narration Studio
+// (GUI-06.3.3) with the CLI retained as fallback. Use a state that reaches
 // the message-handling branch (not one of the early-return approval states).
 {
   const explanation = narrationBlockerExplanation({
@@ -608,11 +621,12 @@ const baseNarration = {
     message: "narration audio manifest not found",
   });
   assert(explanation.heading === "Narration audio has not been synthesized.", "manifest heading");
-  assert(explanation.body.includes("vouchreel narration synthesize"), "manifest body references CLI synthesize");
-  assertCliOnly(explanation);
+  assert(explanation.body.includes("Narration Studio"), "manifest body references GUI synthesis");
+  assert(explanation.body.includes("vouchreel narration synthesize"), "manifest body retains CLI fallback");
+  assert(explanation.action.includes("Narration Studio"), "manifest action references GUI synthesis");
 }
 
-// Missing audio file: import/synthesize is CLI-only.
+// Missing audio file: regeneration is available in Narration Studio.
 {
   const explanation = narrationBlockerExplanation({
     ...baseNarration,
@@ -620,10 +634,10 @@ const baseNarration = {
     message: "audio file is missing: narration/step-01/abc.wav",
   });
   assert(explanation.heading === "Narration audio files are missing.", "missing audio heading");
-  assertCliOnly(explanation);
+  assert(explanation.action.includes("Narration Studio"), "missing audio action references GUI synthesis");
 }
 
-// Hash mismatch: regenerate/re-import is CLI-only.
+// Hash mismatch: re-synthesis is available in Narration Studio.
 {
   const explanation = narrationBlockerExplanation({
     ...baseNarration,
@@ -631,7 +645,7 @@ const baseNarration = {
     message: "audio file hash does not match narration/audio.json",
   });
   assert(explanation.heading === "Narration audio has changed.", "hash heading");
-  assertCliOnly(explanation);
+  assert(explanation.action.includes("Narration Studio"), "hash action references GUI synthesis");
 }
 
 // Timing/overflow: CLI review + correction.

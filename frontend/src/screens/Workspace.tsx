@@ -247,10 +247,10 @@ export function Workspace({
             key={project.path}
             projectName={project.name}
             stepCount={project.stepCount}
-            narratedStepCount={stats.narrated}
             workflow={project.workflow}
             onDirtyChange={onNarrationDirtyChange}
             onSaved={onNarrationSaved}
+            onNavigate={onNavigate}
           />
         ) : section.id === "preview" ? (
           <PresentationEditor

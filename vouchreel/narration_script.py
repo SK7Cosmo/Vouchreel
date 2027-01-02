@@ -399,6 +399,58 @@ def create_tts_config(
     return config
 
 
+def project_tts_config(
+    project: Project, project_dir: str | Path | None = None
+) -> TtsConfig | None:
+    """Return the project's current synthesis configuration as a ``TtsConfig``.
+
+    The project document stores a ``NarrationTtsConfig`` whose
+    ``settings_sha256`` may be absent or stale; the digest is always
+    recomputed here via :func:`create_tts_config` so the result is the
+    canonical synthesis-configuration identity.  Returns ``None`` when the
+    project records no ``tts`` configuration.  Invalid stored configurations
+    raise :class:`NarrationScriptError` rather than silently falling back.
+    """
+    stored = project.tts
+    if stored is None:
+        return None
+    try:
+        return create_tts_config(
+            engine=stored.engine,
+            provider_spec=stored.provider_spec,
+            voice=stored.voice,
+            model_dir=stored.model_dir,
+            speaker_id=stored.speaker_id,
+            lexicon=stored.lexicon,
+            options=dict(stored.options or {}),
+            project_dir=project_dir,
+        )
+    except (ValueError, NarrationScriptError, OSError, RuntimeError) as error:
+        raise NarrationScriptError(
+            f"invalid project TTS configuration: {error}"
+        ) from error
+
+
+def resolve_synthesis_tts(
+    project: Project,
+    approval: NarrationApproval | None,
+    project_dir: str | Path | None = None,
+) -> TtsConfig | None:
+    """Resolve the TTS configuration synthesis must use *now*.
+
+    Approval accepts narration content; the current project-level synthesis
+    configuration determines how that content is rendered into audio.  The
+    project document's ``tts`` therefore takes precedence.  The ``tts``
+    snapshot recorded in a legacy (CLI-written) approval is the fallback for
+    projects that predate project-level configuration, preserving their
+    existing synthesis behaviour exactly.
+    """
+    current = project_tts_config(project, project_dir)
+    if current is not None:
+        return current
+    return approval.tts if approval is not None else None
+
+
 class EvidenceRef(_StrictModel):
     """A privacy-bounded reference to one piece of drafting evidence.
 
@@ -451,6 +503,11 @@ class ScriptSegment(_StrictModel):
     overflow: Literal["block", "spill"] = "block"
     provenance: ScriptProvenance = Field(default_factory=ScriptProvenance)
     uploaded_audio: str | None = None
+    # Explicit per-segment audio mode (GUI-06.4.1). ``None`` means the
+    # mode is derived from the existing signals: omitted when
+    # ``disposition == "omitted"``, imported when ``uploaded_audio`` is
+    # set, otherwise generated.
+    audio_mode: Literal["generated", "imported", "omitted"] | None = None
     # Additive, backward-compatible extension: scripts written before this
     # field default to ``required`` and are never reinterpreted as omitted.
     disposition: Literal["required", "omitted"] = DISPOSITION_REQUIRED
@@ -516,6 +573,34 @@ class ScriptSegment(_StrictModel):
             raise ValueError(
                 "uploaded_audio path requires provenance kind 'uploaded_audio'"
             )
+        if self.audio_mode is not None:
+            if self.audio_mode == "omitted":
+                if self.disposition != DISPOSITION_OMITTED:
+                    raise ValueError(
+                        "audio_mode 'omitted' requires disposition 'omitted'"
+                    )
+                if self.uploaded_audio is not None:
+                    raise ValueError(
+                        "audio_mode 'omitted' requires uploaded_audio to be None"
+                    )
+            elif self.audio_mode == "imported":
+                if not self.uploaded_audio:
+                    raise ValueError(
+                        "audio_mode 'imported' requires uploaded_audio path"
+                    )
+                if self.disposition == DISPOSITION_OMITTED:
+                    raise ValueError(
+                        "audio_mode 'imported' requires disposition 'required'"
+                    )
+            else:
+                if self.uploaded_audio is not None:
+                    raise ValueError(
+                        "audio_mode 'generated' requires uploaded_audio to be None"
+                    )
+                if self.disposition == DISPOSITION_OMITTED:
+                    raise ValueError(
+                        "audio_mode 'generated' requires disposition 'required'"
+                    )
         if self.disposition == "omitted":
             if self.status != "ready":
                 raise ValueError("omitted segments must use status 'ready'")
@@ -526,6 +611,25 @@ class ScriptSegment(_StrictModel):
                 "omission_reason is only valid when disposition is 'omitted'"
             )
         return self
+
+
+def effective_audio_mode(
+    segment: "ScriptSegment",
+) -> Literal["generated", "imported", "omitted"]:
+    """Resolve the effective narration audio mode for a segment.
+
+    ``None`` on ``ScriptSegment.audio_mode`` means the mode is derived
+    from the existing signals: omitted when ``disposition`` is
+    ``omitted``, imported when ``uploaded_audio`` is set, otherwise
+    generated.
+    """
+    if segment.audio_mode is not None:
+        return segment.audio_mode
+    if segment.disposition == DISPOSITION_OMITTED:
+        return "omitted"
+    if segment.uploaded_audio:
+        return "imported"
+    return "generated"
 
 
 class ScriptGenerator(_StrictModel):
@@ -646,6 +750,8 @@ def _script_document(script: NarrationScript) -> dict[str, Any]:
             segment.pop("disposition", None)
         if segment.get("omission_reason") is None:
             segment.pop("omission_reason", None)
+        if segment.get("audio_mode") is None:
+            segment.pop("audio_mode", None)
         segment.pop("review_state", None)
         segment.pop("review_issues", None)
     return document
@@ -860,7 +966,9 @@ def script_speech_sha256(script: NarrationScript, project_dir: str | Path) -> st
     * for each segment (ordered by workflow step): segment ``id``, ``step``,
       normalised ``text``, review ``status``, ``overflow`` policy,
       provenance ``kind``, ``uploaded_audio`` path and the SHA-256 of that
-      referenced audio file when present.
+      referenced audio file when present; plus ``disposition`` when the
+      segment is omitted, and ``audio_mode`` when it is explicitly set
+      (``None`` keeps legacy script hashes and approvals valid).
 
     Generator metadata, review reasons, evidence references and formatting
     are display/provenance details and are excluded.  Timing fields such as
@@ -887,6 +995,12 @@ def script_speech_sha256(script: NarrationScript, project_dir: str | Path) -> st
         # hashes (and their approvals) valid.
         if segment.disposition == DISPOSITION_OMITTED:
             entry["disposition"] = DISPOSITION_OMITTED
+        # An explicitly declared audio mode is part of the approved
+        # intent: setting it (even to the value the signals already
+        # imply) changes the script identity so the approval goes
+        # stale until re-approved.
+        if segment.audio_mode is not None:
+            entry["audio_mode"] = segment.audio_mode
         segments.append(entry)
     return _sha256_json(
         {
@@ -1041,10 +1155,19 @@ def approve_script(
 ) -> NarrationApproval:
     """Validate a script and write its hash-bound approval sidecar.
 
-    ``tts`` records the explicit synthesis engine/provider, voice and options
-    the user approved.  It is optional for backwards compatibility with AN-1
-    callers and for fully uploaded-audio scripts; managed synthesis refuses to
-    generate speech from an approval that does not record a TTS configuration.
+    ``tts`` records the synthesis configuration in effect at approval time.
+    It is part of the approval document (and therefore covered by
+    ``approval_sha256``) for backward compatibility, doctor diagnostics and
+    CLI synthesis of projects that have no project-level ``tts`` configuration.
+    It is **not** an approval freshness gate: changing voice, rate, volume or
+    model settings after approval must not invalidate approval of unchanged
+    narration content (see :func:`check_approval`).  Such changes instead
+    change the synthesis settings digest, which makes previously generated
+    audio stale through the synthesis cache key.  ``tts`` remains optional
+    for backwards compatibility with AN-1 callers and for fully
+    uploaded-audio scripts; managed synthesis refuses to generate speech
+    when neither the project document nor the approval records a TTS
+    configuration.
     """
     project_path = Path(project_path)
     try:
@@ -1081,9 +1204,21 @@ def check_approval(
 ) -> dict:
     """Return ``{"state": ..., "reasons": [...]}`` for the current artifacts.
 
-    States: ``approved``, ``not_approved``, ``stale`` or ``invalid``.  When
-    ``tts`` is supplied, the approval must also match that exact synthesis
-    configuration.
+    States: ``approved``, ``not_approved``, ``stale`` or ``invalid``.
+
+    Approval freshness is bound only to the workflow identity, the script
+    speech content/mapping and the approval document digest.  Synthesis
+    configuration (engine, voice, rate, volume, model, speaker) deliberately
+    does **not** participate: approval accepts narration *content*, while the
+    current synthesis configuration determines how that content is rendered
+    into audio and makes previously generated audio stale when it changes
+    (see ``vouchreel.narration.synthesis_key_for``).
+
+    The ``tts`` parameter is accepted for backward compatibility with callers
+    written against the older coupled semantics and is ignored for freshness.
+    Legacy approvals that record a ``tts`` snapshot remain valid on exactly
+    the same terms as before for script/workflow: their ``approval_sha256``
+    still covers the recorded snapshot, so tampering is still ``invalid``.
     """
     path = (
         Path(approval_file)
@@ -1114,8 +1249,6 @@ def check_approval(
         approval.script_sha256, script_speech_sha256(script, project_dir)
     ):
         reasons.append("script speech content or mapping has changed since approval")
-    if tts is not _MISSING and approval.tts != tts:
-        reasons.append("approved TTS settings have changed")
     if reasons:
         return {"state": "stale", "reasons": reasons}
     return {"state": "approved", "reasons": []}

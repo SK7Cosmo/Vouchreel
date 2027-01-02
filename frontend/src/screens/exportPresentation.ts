@@ -213,9 +213,10 @@ export function openFolderErrorMessage(error: {
  *
  * The backend reports state/reasons/message from `check_approval` and
  * `preflight_managed_narration`. This helper translates those into plain
- * language and tells the user what to do next using the supported CLI
- * workflow (approval creation, synthesis and audio import are CLI-only;
- * Narration Studio does not yet approve, synthesize or import audio).
+ * language and tells the user what to do next. Approval and synthesis are
+ * available in Narration Studio (GUI-06.3.2 / GUI-06.3.3) with the CLI
+ * retained as a fallback; audio import, timing correction and mapping repair
+ * remain CLI-only where no GUI action exists yet.
  */
 export function narrationBlockerExplanation(narration: {
   state: string;
@@ -230,46 +231,50 @@ export function narrationBlockerExplanation(narration: {
   const { state, reasons, message } = narration;
   const reasonText = reasons.join(" ");
 
-  // Not approved: no approval has been recorded yet. Approval creation is
-  // CLI-only; Narration Studio shows approval state read-only.
+  // Not approved: no approval has been recorded yet. Approval can now be
+  // created in Narration Studio (GUI-06.3.2); the CLI workflow remains
+  // supported as an alternative.
   if (state === "not_approved") {
     return {
       heading: "Narration script is not approved.",
       body:
         "The narration script exists but has not been approved. " +
-        "Complete the narration review and approve the script using the " +
-        "supported CLI workflow (`vouchreel narration approve`) before starting " +
+        "Review and approve it in Narration Studio, or use the supported " +
+        "CLI workflow (`vouchreel narration approve`) before starting " +
         "a managed narration render.",
-      action: "Approve the narration script via the CLI.",
+      action: "Approve the narration script in Narration Studio.",
     };
   }
 
-  // Stale: script or workflow changed after approval.
+  // Stale: script or workflow changed after approval. Re-approval can be
+  // done in Narration Studio (GUI-06.3.2); the CLI remains supported.
   if (state === "stale") {
     return {
       heading: "Narration approval is stale.",
       body:
         "The narration script or workflow changed since it was approved. " +
-        "Review and approve the updated script using " +
-        "`vouchreel narration approve` before rendering.",
-      action: "Re-approve the narration script via the CLI.",
+        "Review and re-approve the updated script in Narration Studio, " +
+        "or use `vouchreel narration approve` before rendering.",
+      action: "Re-approve the narration script in Narration Studio.",
     };
   }
 
-  // Invalid: approval digest doesn't match contents.
+  // Invalid: approval digest doesn't match contents. Re-approval can be
+  // done in Narration Studio (GUI-06.3.2); the CLI remains supported.
   if (state === "invalid") {
     return {
       heading: "Narration approval is invalid.",
       body:
         "The saved approval no longer matches the narration script. " +
-        "Review and approve the script using `vouchreel narration approve` " +
-        "before rendering.",
-      action: "Re-approve the narration script via the CLI.",
+        "Review and re-approve the script in Narration Studio, or use " +
+        "`vouchreel narration approve` before rendering.",
+      action: "Re-approve the narration script in Narration Studio.",
     };
   }
 
   // Message-driven blockers from preflight_managed_narration (manifest,
-  // audio, timing, mapping).
+  // audio, timing, mapping). Synthesis can now be run from Narration Studio
+  // (GUI-06.3.3); audio import remains CLI-only.
   if (message) {
     const lower = message.toLowerCase();
     if (
@@ -281,9 +286,10 @@ export function narrationBlockerExplanation(narration: {
         heading: "Narration audio has not been synthesized.",
         body:
           "The narration audio manifest is missing or incomplete. " +
-          "Complete narration synthesis (`vouchreel narration synthesize`) " +
-          "or provide the required audio before rendering.",
-        action: "Synthesize or provide narration audio via the CLI.",
+          "Synthesize narration in Narration Studio, or complete narration " +
+          "synthesis with the CLI (`vouchreel narration synthesize`), " +
+          "before rendering.",
+        action: "Synthesize narration audio in Narration Studio.",
       };
     }
     if (
@@ -294,9 +300,10 @@ export function narrationBlockerExplanation(narration: {
         heading: "Narration audio files are missing.",
         body:
           "One or more narration audio files referenced by the manifest " +
-          "are missing or unreadable. Import or regenerate the required " +
-          "audio before rendering.",
-        action: "Import or regenerate narration audio via the CLI.",
+          "are missing or unreadable. Regenerate the narration audio in " +
+          "Narration Studio, or import or regenerate the required " +
+          "audio with the CLI before rendering.",
+        action: "Regenerate narration audio in Narration Studio.",
       };
     }
     if (
@@ -308,9 +315,10 @@ export function narrationBlockerExplanation(narration: {
         heading: "Narration audio has changed.",
         body:
           "A narration audio file no longer matches its recorded " +
-          "fingerprint. Regenerate or re-import the affected audio before " +
+          "fingerprint. Re-synthesize narration in Narration Studio, or " +
+          "regenerate or re-import the affected audio with the CLI before " +
           "rendering.",
-        action: "Re-synthesize or re-import narration audio via the CLI.",
+        action: "Re-synthesize narration audio in Narration Studio.",
       };
     }
     if (

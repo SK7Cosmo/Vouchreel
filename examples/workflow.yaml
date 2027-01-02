@@ -24,12 +24,14 @@ workflow:
     selector: '#total'
     expected: '5'
   keyframe: true
+  narration: narration/step-01/seg-001-621d7bcf59f8.wav
 - action: hover
   selector: .summary
   chapter: A SHARED VIEW
   caption: A live overview makes the team's progress visible at a glance.
   pause: 5
   highlight: false
+  narration: narration/step-02/seg-002-bb691fc523b8.wav
 - action: click
   selector: '#new-task'
   chapter: CREATE A DELIVERABLE
@@ -38,6 +40,7 @@ workflow:
   assertions:
   - kind: visible
     selector: '#task-dialog'
+  narration: narration/step-03/seg-003-8411d1d9b7d8.wav
 - action: type
   selector: '#task-title'
   text: Approve campaign brief
@@ -50,6 +53,7 @@ workflow:
     selector: '#task-title'
     expected: Approve campaign brief
   keyframe: true
+  narration: narration/step-04/seg-004-7750f94de3d8.wav
 - action: click
   selector: '#save-task'
   chapter: CREATE A DELIVERABLE
@@ -60,6 +64,7 @@ workflow:
     selector: '#total'
     expected: '6'
   keyframe: true
+  narration: narration/step-05/seg-005-b9d2e3dfa063.wav
 - action: select
   selector: '[aria-label="Status for Approve campaign brief"]'
   text: In progress
@@ -74,6 +79,7 @@ workflow:
     selector: '[aria-label="Status for Approve campaign brief"]'
     expected: In progress
   keyframe: true
+  narration: narration/step-06/seg-006-1edd66df8bce.wav
 - action: click
   selector: '[data-filter="In progress"]'
   chapter: FOCUS THE TEAM
@@ -84,11 +90,13 @@ workflow:
     selector: '#result-count'
     expected: 3 of 6
   keyframe: true
+  narration: narration/step-07/seg-007-1ab76f72681a.wav
 - action: click
   selector: '[data-filter="All"]'
   chapter: FIND THE RIGHT TASK
   caption: Return to the full plan and find the deliverable that needs attention.
   pause: 4
+  narration: narration/step-08/seg-008-801898ddbf9f.wav
 - action: type
   selector: '#search'
   text: brand
@@ -100,6 +108,7 @@ workflow:
     selector: '#result-count'
     expected: 1 of 6
   keyframe: true
+  narration: narration/step-09/seg-009-c87baecddf78.wav
 - action: type
   selector: '#search'
   text: ''
@@ -111,6 +120,7 @@ workflow:
     selector: '#result-count'
     expected: 6 of 6
   cues: []
+  narration: narration/step-10/seg-010-be92aa70d220.wav
 - action: click
   selector: '[data-filter="Completed"]'
   chapter: MAKE PROGRESS VISIBLE
@@ -121,3 +131,15 @@ workflow:
     selector: '#result-count'
     expected: 1 of 6
   keyframe: true
+  narration: narration/step-11/seg-011-7a6714970914.wav
+tts:
+  engine: sapi
+  provider_spec: null
+  voice: HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens\TTS_MS_EN-US_DAVID_11.0
+  model_dir: null
+  speaker_id: null
+  lexicon: null
+  options:
+    rate: 201
+    volume: 1
+  settings_sha256: b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f

@@ -6,6 +6,8 @@ import {
   canRestoreSegment,
   omitSegment,
   restoreSegment,
+  SAPI5_DEFAULT_RATE_WPM,
+  SAPI5_DEFAULT_VOLUME,
   validNarrationContent,
   revertSegment,
   scriptSignature,
@@ -106,5 +108,13 @@ assert(!canRestoreSegment(restored.segments[0]), "required segment cannot be res
 assert(validNarrationContent(readySample.segments[0]), "non-empty text is valid content");
 assert(!validNarrationContent(original.segments[0]), "empty text is invalid content");
 assert(validNarrationContent(omitted.segments[0]), "omitted segment has valid content by disposition");
+
+// SAPI5 provider defaults (pyttsx3): rate 200 WPM, volume 1.0 gain.  The GUI
+// pre-fills these when no explicit option is set; valid backend ranges are
+// rate 0-500 WPM and volume 0-1.
+assert(SAPI5_DEFAULT_RATE_WPM === 200, "SAPI5 default rate is 200 WPM");
+assert(SAPI5_DEFAULT_VOLUME === 1.0, "SAPI5 default volume is 1.0");
+assert(SAPI5_DEFAULT_RATE_WPM >= 0 && SAPI5_DEFAULT_RATE_WPM <= 500, "default rate within backend range");
+assert(SAPI5_DEFAULT_VOLUME >= 0 && SAPI5_DEFAULT_VOLUME <= 1, "default volume within backend range");
 
 console.log("narrationDraft checks passed");

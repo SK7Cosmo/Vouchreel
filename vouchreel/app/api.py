@@ -303,6 +303,43 @@ class _Handler(BaseHTTPRequestHandler):
                     "scriptSha256 must be a string or null", code="invalid_request"
                 )
             return {"narration": app.narration.save(script, expected)}
+        if method == "GET" and path == "/api/projects/narration/tts":
+            return app.narration.current_tts()
+        if method == "GET" and path == "/api/projects/narration/engines":
+            return {"engines": app.narration.available_engines()["engines"]}
+        if method == "GET" and path == "/api/projects/narration/voices":
+            return app.narration.sapi_voices()
+        if method == "POST" and path == "/api/projects/narration/tts/validate":
+            config = payload.get("config")
+            if not isinstance(config, dict):
+                raise ValidationError(
+                    "config must be an object", code="invalid_request"
+                )
+            return {"config": app.narration.validate_tts_config(config)}
+        if method == "POST" and path == "/api/projects/narration/tts/save":
+            config = payload.get("config")
+            if not isinstance(config, dict):
+                raise ValidationError(
+                    "config must be an object", code="invalid_request"
+                )
+            if "documentSha256" not in payload:
+                raise ValidationError(
+                    "documentSha256 is required (use null for a new project)",
+                    code="invalid_request",
+                )
+            expected = payload.get("documentSha256")
+            if expected is not None and not isinstance(expected, str):
+                raise ValidationError(
+                    "documentSha256 must be a string or null",
+                    code="invalid_request",
+                )
+            return app.narration.save_tts_config(config, expected)
+        if method == "POST" and path == "/api/projects/narration/approve":
+            return app.narration.approve_narration()
+        if method == "GET" and path == "/api/projects/narration/synthesis":
+            return app.narration.synthesis_status()
+        if method == "POST" and path == "/api/projects/narration/synthesize":
+            return app.narration.start_synthesis()
         if method == "GET" and path == "/api/projects/verification":
             return {"verification": app.verification.latest()}
         if method == "POST" and path == "/api/projects/verification/run":

@@ -22,6 +22,7 @@ export type IconName =
   | "clock"
   | "spark"
   | "file"
+  | "info"
   | "home"
   | "settings"
   | "copy"
@@ -29,6 +30,9 @@ export type IconName =
 
 const paths: Record<IconName, JSX.Element> = {
   plus: <path d="M12 5v14M5 12h14" />,
+  info: (
+    <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 4v8m0 4h.01" />
+  ),
   folder: (
     <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z" />
   ),

@@ -507,6 +507,7 @@ class SynthesizeResult:
     voice: str | None
     approval_sha256: str
     segments: tuple[dict[str, Any], ...] = ()
+    omitted: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -518,6 +519,7 @@ class SynthesizeResult:
                 "generated": self.generated,
                 "uploaded": self.uploaded,
                 "reused_cache": self.reused_cache,
+                "omitted": self.omitted,
             },
             "segments": list(self.segments),
         }
@@ -802,6 +804,31 @@ def _synthesize_to_staging(
     return audio, probe
 
 
+def synthesis_key_for(text: str, tts: Any) -> tuple[str, str]:
+    """Return ``(text_sha256, synthesis_key)`` — the audio freshness identity.
+
+    The synthesis key combines the approved segment text with the full
+    synthesis configuration identity (engine, provider, voice, options and
+    the canonical ``settings_sha256`` digest).  Changing WPM, volume, voice
+    or model settings therefore changes the key and makes previously
+    generated audio stale, even though narration approval of the unchanged
+    text remains valid.
+    """
+    text_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    synthesis_key = _canonical_sha256(
+        {
+            "text": text,
+            "text_sha256": text_sha256,
+            "engine": tts.engine,
+            "provider_spec": tts.provider_spec,
+            "voice": tts.voice,
+            "options": tts.options,
+            "settings_sha256": tts.settings_sha256,
+        }
+    )
+    return text_sha256, synthesis_key
+
+
 def _cache_hit(
     entry: AudioEntry | None,
     *,
@@ -860,6 +887,7 @@ def synthesize_project(project_path: str | Path) -> SynthesizeResult:
         check_approval,
         load_approval,
         load_script,
+        resolve_synthesis_tts,
         script_path,
         validate_script_for_project,
     )
@@ -894,16 +922,39 @@ def synthesize_project(project_path: str | Path) -> SynthesizeResult:
         approval = load_approval(approval_path(project_path))
     except Exception as error:
         raise NarrationError(str(error)) from error
-    tts = approval.tts
+    # Synthesis configuration is resolved at synthesis time: the current
+    # project-level TTS configuration wins, falling back to the snapshot
+    # recorded in a legacy approval.  Approval itself (checked above) binds
+    # only script content and workflow identity, so changing WPM/volume/
+    # voice/model never requires re-approving unchanged text — it changes
+    # the synthesis key instead, making prior audio stale.
+    try:
+        tts = resolve_synthesis_tts(project, approval, project_dir)
+    except Exception as error:
+        raise NarrationError(str(error)) from error
     ordered_segments = sorted(script.segments, key=lambda item: item.step)
+    # Intentionally omitted segments are excluded from synthesis entirely:
+    # no generated audio is expected, no manifest entry is written, and no
+    # ``Action.narration`` path is bound for their step.
+    from .narration_script import DISPOSITION_OMITTED
+
+    def _is_omitted(segment: Any) -> bool:
+        return getattr(segment, "disposition", None) == DISPOSITION_OMITTED
+
+    omitted_segments = [s for s in ordered_segments if _is_omitted(s)]
     generated_segments = [
-        segment for segment in ordered_segments if not segment.uploaded_audio
+        segment
+        for segment in ordered_segments
+        if not segment.uploaded_audio and not _is_omitted(segment)
     ]
     if generated_segments and tts is None:
         raise NarrationError(
-            "approval does not record an explicit TTS engine, voice and "
-            "settings for generated segments. Re-run 'vouchreel narration "
-            "approve' with --engine sapi --voice <voice>, --engine sherpa "
+            "the project document or approval does not record an explicit "
+            "TTS engine, voice and settings for generated segments. "
+            "Configure an engine "
+            "in Narration Studio (or the project document), or re-run "
+            "'vouchreel narration approve' with "
+            "--engine sapi --voice <voice>, --engine sherpa "
             "--model-dir <dir> --speaker-id <id> --lexicon <path>, or "
             "--provider module:attribute."
         )
@@ -949,6 +1000,9 @@ def synthesize_project(project_path: str | Path) -> SynthesizeResult:
     moves: list[tuple[Path, Path, str]] = []
     try:
         for segment in ordered_segments:
+            if _is_omitted(segment):
+                # Excluded from synthesis; no manifest entry, no audio file.
+                continue
             if segment.uploaded_audio:
                 relative = segment.uploaded_audio
                 audio_path = _resolve_project_file(project_dir, relative)
@@ -982,20 +1036,7 @@ def synthesize_project(project_path: str | Path) -> SynthesizeResult:
                 raise NarrationError(
                     f"Step {segment.step}: narration text is empty"
                 )
-            text_sha256 = hashlib.sha256(
-                segment.text.encode("utf-8")
-            ).hexdigest()
-            synthesis_key = _canonical_sha256(
-                {
-                    "text": segment.text,
-                    "text_sha256": text_sha256,
-                    "engine": tts.engine,
-                    "provider_spec": tts.provider_spec,
-                    "voice": tts.voice,
-                    "options": tts.options,
-                    "settings_sha256": tts.settings_sha256,
-                }
-            )
+            text_sha256, synthesis_key = synthesis_key_for(segment.text, tts)
             cached_probe = _cache_hit(
                 manifest.segments.get(segment.id),
                 segment=segment,
@@ -1100,6 +1141,7 @@ def synthesize_project(project_path: str | Path) -> SynthesizeResult:
                 "segments": {
                     segment.id: new_entries[segment.id]
                     for segment in ordered_segments
+                    if not _is_omitted(segment)
                 },
             }
         )
@@ -1108,9 +1150,12 @@ def synthesize_project(project_path: str | Path) -> SynthesizeResult:
         updated_project = copy.deepcopy(raw_project)
         for segment in ordered_segments:
             step_index = segment.step - 1
-            updated_project["workflow"][step_index]["narration"] = new_entries[
-                segment.id
-            ].audio
+            if _is_omitted(segment):
+                updated_project["workflow"][step_index]["narration"] = None
+            else:
+                updated_project["workflow"][step_index]["narration"] = new_entries[
+                    segment.id
+                ].audio
         new_project_text = yaml.safe_dump(
             updated_project,
             sort_keys=False,
@@ -1180,6 +1225,7 @@ def synthesize_project(project_path: str | Path) -> SynthesizeResult:
                 **new_entries[segment.id].model_dump(mode="json"),
             }
             for segment in ordered_segments
+            if not _is_omitted(segment)
         )
         return SynthesizeResult(
             manifest=stored_manifest,
@@ -1190,6 +1236,7 @@ def synthesize_project(project_path: str | Path) -> SynthesizeResult:
             voice=tts.voice if tts is not None else None,
             approval_sha256=approval.approval_sha256,
             segments=segments_payload,
+            omitted=len(omitted_segments),
         )
     finally:
         _cleanup_staging(run_dir, staging_parent)

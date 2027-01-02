@@ -20,7 +20,7 @@ segments:
   uploaded_audio: null
 - id: seg-002
   step: 2
-  text: Hell0
+  text: A live overview makes the team's progress visible at a glance.
   status: ready
   review_reasons: []
   overflow: block
@@ -95,7 +95,7 @@ segments:
   uploaded_audio: null
 - id: seg-007
   step: 7
-  text: Filter active work to focus standups on what is moving right now.
+  text: Filter active work to focus standups on what is moving right now
   status: ready
   review_reasons: []
   overflow: block

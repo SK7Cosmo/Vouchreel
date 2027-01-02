@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "approved_at": "2027-01-02T15:14:20Z",
+  "script_sha256": "28c92a532f8d5936a736827e99ad37ea200f1be099ac3611f806d28f63bb08a2",
+  "workflow_sha256": "c1a7ece8ad0ff0875c4106060fd96848555a6bf56f0972ec1b32a8df4cfc9fbf",
+  "tts": {
+    "engine": "sapi",
+    "provider_spec": null,
+    "voice": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0",
+    "options": {
+      "rate": 201,
+      "volume": 1
+    },
+    "settings_sha256": "b74592a5adee5fb107b8ccae7e265bb3722b25b9e9aad50f3e4f977dd954cf3f"
+  },
+  "approval_sha256": "b281231be70498c6d4801c5dfc10fbc66a9a11e4e3b5050e3cd7b16793e61104"
+}

@@ -258,6 +258,133 @@ export interface NarrationCandidateResponse {
   review: NarrationReview;
 }
 
+/** TTS engine configuration persisted in the project document. */
+export interface TtsConfig {
+  engine: "sapi" | "sherpa" | "provider";
+  provider_spec: string | null;
+  voice: string | null;
+  model_dir: string | null;
+  speaker_id: number | null;
+  lexicon: string[] | null;
+  options: Record<string, unknown>;
+  settings_sha256: string | null;
+}
+
+/** Current TTS configuration state for the active project. */
+export interface NarrationTtsState {
+  tts: TtsConfig | null;
+  settings_sha256: string | null;
+  /** Project document hash used as the optimistic-concurrency token on save. */
+  documentSha256: string | null;
+}
+
+/** Available TTS engine with availability diagnostics. */
+export interface EngineInfo {
+  engine: "sapi" | "sherpa" | "provider";
+  available: boolean;
+  diagnostic: string | null;
+  install_hint: string | null;
+}
+
+/** SAPI5 voice reported by the local Windows driver. */
+export interface SapiVoice {
+  id: string;
+  name: string;
+  /** Canonical identity to submit back: the driver id, or the name when the driver reports no id. */
+  value: string;
+  languages: string[];
+  gender: string | null;
+}
+
+/** Available engines response. */
+export interface NarrationEnginesResponse {
+  engines: EngineInfo[];
+}
+
+/** Available voices response. */
+export interface NarrationVoicesResponse {
+  voices: SapiVoice[];
+  error?: string;
+}
+
+/** Validated TTS configuration response. */
+export interface NarrationValidateTtsResponse {
+  config: TtsConfig;
+}
+
+/** Saved TTS configuration response (same shape as the current-TTS read). */
+export type NarrationSaveTtsResponse = NarrationTtsState;
+
+/** Response of POST /api/projects/narration/approve. */
+export interface NarrationApproveResponse {
+  approval: NarrationApprovalState;
+  tts: TtsConfig | null;
+  script_sha256: string;
+  workflow_sha256: string;
+  settings_sha256: string | null;
+  /** Canonical synthesis-configuration digest (same value as settings_sha256). */
+  synthesis_settings_sha256?: string | null;
+  blockers: string[];
+}
+
+/** Per-segment audio read model (GUI-06.3.3). */
+export interface NarrationAudioSegment {
+  id: string;
+  step: number;
+  disposition: string;
+  omissionReason: string | null;
+  uploadedAudio: string | null;
+  available: boolean;
+  freshness: "current" | "stale" | "missing" | "omitted";
+  source: string | null;
+  audio: string | null;
+  durationSeconds: number | null;
+  codec: string | null;
+  sampleRate: number | null;
+  channels: number | null;
+  engine: string | null;
+  voice: string | null;
+  settingsSha256: string | null;
+  error: string | null;
+}
+
+/** Grounded audio state for the saved script (GUI-06.3.3). */
+export interface NarrationAudioState {
+  scriptAvailable: boolean;
+  approval: NarrationApprovalState;
+  blockers: string[];
+  tts: TtsConfig | null;
+  settingsSha256: string | null;
+  engineAvailable: boolean;
+  engineDiagnostic: string | null;
+  canSynthesize: boolean;
+  readyReasons: string[];
+  manifestError: string | null;
+  segments: NarrationAudioSegment[];
+}
+
+/** Synthesis counts from the engine result (GUI-06.3.3). */
+export interface NarrationSynthesisCounts {
+  generated: number;
+  uploaded: number;
+  reused_cache: number;
+  omitted: number;
+}
+
+/** Response of GET /api/projects/narration/synthesis. */
+export interface NarrationSynthesisStatus {
+  job: JobSummary | null;
+  result: {
+    manifest?: string;
+    approval_sha256?: string;
+    engine?: string | null;
+    voice?: string | null;
+    counts?: NarrationSynthesisCounts;
+    segments?: Array<Record<string, unknown>>;
+  } | null;
+  audio: NarrationAudioState;
+}
+
 export interface ProjectPreview {
   ok: boolean;
   name: string;

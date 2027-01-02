@@ -1,4 +1,4 @@
-"""Narration script drafting, review and editing for the GUI.
+"""Narration script drafting, review, editing and engine configuration for the GUI.
 
 This service is a thin adapter over :mod:`vouchreel.narration_script`. It never
 implements drafting, hashing, approval-state checks or blocker rules itself:
@@ -8,45 +8,73 @@ those remain owned by the narration engine. The GUI layer adds only:
 * optimistic concurrency for ``narration/script.yaml`` using its byte hash;
 * strict protection of segment identity, ordering and immutable segment
   fields when an existing script is edited;
+* TTS engine configuration retrieval, validation and persistence;
+* narration approval triggered through the engine's ``approve_script()``
+  contract (approval binds script content and workflow identity only;
+  synthesis settings are recorded as a snapshot and do not gate freshness);
+* GUI-triggered synthesis delegated to the engine's ``synthesize_project()``
+  orchestration on a tracked, non-cancellable ``JobManager`` job, plus a
+  grounded per-segment audio read model (freshness via ``synthesis_key_for``);
 * safe translation of engine/validation errors into application errors.
 
-Approval creation, synthesis, voice/TTS configuration and audio import are
-deliberately out of scope for this slice.
+Audio import, playback and waveform display remain out of scope for this
+slice (GUI-06.4).
 """
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from pydantic import ValidationError as PydanticValidationError
 
 from ..config import Project, load_project
+from ..narration import (
+    NarrationError,
+    audio_manifest_path,
+    load_audio_manifest,
+    synthesis_key_for,
+    synthesize_project,
+)
 from ..narration_script import (
     DISPOSITION_OMITTED,
     DISPOSITION_REQUIRED,
     NarrationScript,
     NarrationScriptError,
+    TtsConfig,
+    approve_script,
     approval_blockers,
+    approval_path,
     check_approval,
+    create_tts_config,
     draft_project_script,
+    load_approval,
     load_script,
+    project_tts_config,
+    resolve_synthesis_tts,
     review_script,
     segment_content_problems,
     segment_review_issues,
     segment_review_state,
     script_mapping_errors,
+    tts_settings_sha256,
     write_script,
 )
+from ..tts import SAPI_INSTALL_HINT, SapiTtsError, list_sapi_voices
+from ..tts_sherpa import SHERPA_INSTALL_HINT, SherpaTtsError
 from .errors import AppError, ConflictError, ValidationError
 from .file_policy import PathPolicyError, resolve_project_reference
-from .persistence import document_sha256
+from .jobs import TERMINAL_STATES, JobManager
+from .persistence import document_sha256, update_project_document
 from .projects import ProjectService
 
 SCRIPT_RELATIVE_PATH = "narration/script.yaml"
 APPROVAL_RELATIVE_PATH = "narration/approval.json"
 PROJECT_RELATIVE_PATH = "workflow.yaml"
+SYNTHESIS_JOB_KIND = "narration_synthesis"
 
 
 def _scrub_paths(value: Any, start_path: Path) -> Any:
@@ -157,9 +185,20 @@ def _invalid_script(
 class NarrationService:
     """Script workspace operations for the active project session."""
 
-    def __init__(self, projects: ProjectService) -> None:
+    def __init__(
+        self,
+        projects: ProjectService,
+        jobs: JobManager | None = None,
+        *,
+        synthesis_runner: Callable[[Path], Any] | None = None,
+    ) -> None:
         self._projects = projects
+        self._jobs = jobs if jobs is not None else JobManager()
+        self._synthesis_runner = synthesis_runner or synthesize_project
         self._lock = threading.RLock()
+        self._synthesis_projects: dict[str, Path] = {}
+        self._synthesis_results: dict[str, dict[str, Any]] = {}
+        self._synthesis_audio: dict[str, dict[str, Any]] = {}
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -601,3 +640,625 @@ class NarrationService:
             )
         ]
         return merged[0]
+
+    # ------------------------------------------------------------------
+    # TTS engine configuration
+    # ------------------------------------------------------------------
+
+    def current_tts(self) -> dict[str, Any]:
+        """Return the current TTS configuration for the active project."""
+        with self._lock:
+            session = self._projects.require_current()
+            project = self._load_project(session.path)
+            tts = project.tts
+            doc_sha256 = document_sha256(session.path)
+            if tts is None:
+                return {
+                    "tts": None,
+                    "settings_sha256": None,
+                    "documentSha256": doc_sha256,
+                }
+            return {
+                "tts": tts.model_dump(mode="json"),
+                "settings_sha256": tts.settings_sha256,
+                "documentSha256": doc_sha256,
+            }
+
+    def available_engines(self) -> dict[str, Any]:
+        """Return available TTS engines with availability diagnostics."""
+        with self._lock:
+            session = self._projects.require_current()
+            engines: list[dict[str, Any]] = []
+
+            # SAPI5
+            sapi_available = (
+                sys.platform == "win32"
+                and importlib.util.find_spec("pyttsx3") is not None
+            )
+            sapi_diagnostic: str | None = None
+            sapi_hint: str | None = None
+            if not sapi_available:
+                if sys.platform != "win32":
+                    sapi_diagnostic = (
+                        "Windows SAPI5 TTS is only supported on Windows "
+                        f"(current platform: {sys.platform}). "
+                        "Use an explicit provider implementation on this platform, "
+                        "or upload prerecorded audio. No fallback TTS engine is selected."
+                    )
+                else:
+                    sapi_diagnostic = "pyttsx3 is not installed."
+                    sapi_hint = SAPI_INSTALL_HINT
+            engines.append(
+                {
+                    "engine": "sapi",
+                    "available": sapi_available,
+                    "diagnostic": sapi_diagnostic,
+                    "install_hint": sapi_hint,
+                }
+            )
+
+            # Sherpa / Kokoro
+            sherpa_available = importlib.util.find_spec("sherpa_onnx") is not None
+            sherpa_hint: str | None = None
+            if not sherpa_available:
+                sherpa_hint = SHERPA_INSTALL_HINT
+            engines.append(
+                {
+                    "engine": "sherpa",
+                    "available": sherpa_available,
+                    "diagnostic": None,
+                    "install_hint": sherpa_hint,
+                }
+            )
+
+            # Provider
+            engines.append(
+                {
+                    "engine": "provider",
+                    "available": True,
+                    "diagnostic": None,
+                    "install_hint": None,
+                }
+            )
+
+            return {"engines": engines}
+
+    def sapi_voices(self) -> dict[str, Any]:
+        """Return available SAPI5 voices.
+
+        Each voice carries a canonical ``value``: the exact identity the
+        frontend must submit back. Some SAPI5 drivers report an empty
+        ``id``; the provider matches an approved voice by id *or* name, so
+        the value falls back to the name in that case. Voices with neither
+        identity cannot be selected honestly and are omitted.
+        """
+        with self._lock:
+            session = self._projects.require_current()
+            try:
+                voices = list_sapi_voices()
+            except SapiTtsError as error:
+                return {"voices": [], "error": str(error)}
+            result: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for voice in voices:
+                value = voice.id or voice.name
+                if not value or value in seen:
+                    continue
+                seen.add(value)
+                result.append(
+                    {
+                        "id": voice.id,
+                        "name": voice.name,
+                        "value": value,
+                        "languages": list(voice.languages),
+                        "gender": voice.gender,
+                    }
+                )
+            return {"voices": result}
+
+    def validate_tts_config(self, config_dict: dict[str, Any]) -> dict[str, Any]:
+        """Validate a proposed TTS configuration without saving it."""
+        with self._lock:
+            session = self._projects.require_current()
+            try:
+                config = create_tts_config(
+                    engine=config_dict.get("engine", "sapi"),
+                    provider_spec=config_dict.get("provider_spec"),
+                    voice=config_dict.get("voice"),
+                    model_dir=config_dict.get("model_dir"),
+                    speaker_id=config_dict.get("speaker_id"),
+                    lexicon=config_dict.get("lexicon"),
+                    options=config_dict.get("options"),
+                    project_dir=session.path.resolve().parent,
+                )
+            except ValueError as error:
+                raise ValidationError(str(error), code="invalid_tts_config") from error
+            return config.model_dump(mode="json")
+
+    def save_tts_config(
+        self, config_dict: dict[str, Any], expected_sha256: str | None
+    ) -> dict[str, Any]:
+        """Validate and save a TTS configuration to the project document."""
+        with self._lock:
+            session = self._projects.require_current()
+            if expected_sha256 is not None and expected_sha256 != document_sha256(
+                session.path
+            ):
+                raise ConflictError(
+                    "the project file changed on disk since it was loaded; "
+                    "reload the project",
+                    code="stale_document",
+                )
+
+            # Validate the config before saving
+            try:
+                config = create_tts_config(
+                    engine=config_dict.get("engine", "sapi"),
+                    provider_spec=config_dict.get("provider_spec"),
+                    voice=config_dict.get("voice"),
+                    model_dir=config_dict.get("model_dir"),
+                    speaker_id=config_dict.get("speaker_id"),
+                    lexicon=config_dict.get("lexicon"),
+                    options=config_dict.get("options"),
+                    project_dir=session.path.resolve().parent,
+                )
+            except ValueError as error:
+                raise ValidationError(str(error), code="invalid_tts_config") from error
+
+            patch = {"tts": config.model_dump(mode="json")}
+            update_project_document(session.path, patch)
+            self._projects._open_file(session.path, remember=False)
+
+            project = self._load_project(session.path)
+            return {
+                "tts": project.tts.model_dump(mode="json")
+                if project.tts
+                else None,
+                "settings_sha256": project.tts.settings_sha256
+                if project.tts
+                else None,
+                "documentSha256": document_sha256(session.path),
+            }
+
+    def approve_narration(self) -> dict[str, Any]:
+        """Approve the saved narration script's content and workflow mapping.
+
+        Loads the current saved script, runs the engine's actual
+        review/blocker validation, and writes a hash-bound approval via
+        ``approve_script()``.  The frontend never constructs or asserts an
+        approval record; it only triggers the backend-owned approval.
+
+        Approval is bound to the exact saved script speech content and
+        workflow identity.  The saved project TTS configuration is recorded
+        in the approval as a snapshot (for CLI/doctor compatibility), but
+        synthesis settings do **not** gate approval freshness: changing
+        WPM, volume, voice or model settings afterwards leaves approval
+        valid and instead makes previously generated audio stale through
+        the synthesis key.  Returns the authoritative approval state.
+        """
+        with self._lock:
+            session = self._projects.require_current()
+            project = self._load_project(session.path)
+            script_path = _resolve_script_path(session.path)
+            if not script_path.is_file():
+                raise ValidationError(
+                    "No narration script exists. Draft and save a script before "
+                    "approving.",
+                    code="narration_script_missing",
+                )
+            try:
+                script = load_script(script_path)
+            except NarrationScriptError as error:
+                raise _invalid_script(
+                    f"The saved narration script could not be read: {error}",
+                    {"source": SCRIPT_RELATIVE_PATH},
+                    start_path=session.path,
+                ) from error
+
+            # Run the engine's actual review and blocker validation.
+            blockers = self._blockers(script, project, session.path)
+            if blockers:
+                raise ValidationError(
+                    "Cannot approve narration script: " + "; ".join(blockers),
+                    code="narration_approval_blocked",
+                    details={"blockers": blockers},
+                )
+
+            # Record the saved synthesis configuration as a snapshot in the
+            # approval document (CLI/doctor compatibility).  It does not gate
+            # approval freshness: ``check_approval`` binds approval only to
+            # script content and workflow identity.
+            project_dir = session.path.resolve().parent
+            try:
+                tts = project_tts_config(project, project_dir)
+            except NarrationScriptError as error:
+                raise _invalid_script(str(error), start_path=session.path) from error
+            try:
+                approval = approve_script(session.path, tts=tts)
+            except NarrationScriptError as error:
+                raise ValidationError(str(error), code="narration_approval_failed") from error
+
+            # Return the authoritative post-approval state (content-bound).
+            state = check_approval(session.path, project, script)
+            synthesis_digest = tts.settings_sha256 if tts else None
+            return {
+                "approval": state,
+                "tts": tts.model_dump(mode="json") if tts else None,
+                "script_sha256": approval.script_sha256,
+                "workflow_sha256": approval.workflow_sha256,
+                "settings_sha256": synthesis_digest,
+                "synthesis_settings_sha256": synthesis_digest,
+                "blockers": [],
+            }
+
+    # ------------------------------------------------------------------
+    # Synthesis (GUI-06.3.3)
+    # ------------------------------------------------------------------
+
+    def _file_sha256(self, path: Path) -> str | None:
+        try:
+            from ..narration import _sha256_file
+
+            return _sha256_file(path)
+        except Exception:
+            return None
+
+    def _engine_available(self, engine: str) -> tuple[bool, str | None]:
+        engines = {
+            e["engine"]: e for e in self.available_engines()["engines"]
+        }
+        info = engines.get(engine)
+        if info is None:
+            return False, f"unknown narration engine {engine!r}"
+        if info["available"]:
+            return True, None
+        hint = info.get("install_hint")
+        diagnostic = info.get("diagnostic") or "engine is unavailable"
+        return False, (f"{diagnostic} {hint}".strip() if hint else diagnostic)
+
+    def audio_state(self) -> dict[str, Any]:
+        """Return the grounded per-segment audio read model for the saved script."""
+        with self._lock:
+            session = self._projects.require_current()
+            project = self._load_project(session.path)
+            project_dir = session.path.resolve().parent
+            script_path = _resolve_script_path(session.path)
+
+            approval_state: dict[str, Any] = {
+                "state": "not_approved",
+                "reasons": ["approval file does not exist"],
+            }
+            tts = None
+            approval = None
+            tts_error: str | None = None
+            blockers: list[str] = []
+            script = None
+            if script_path.is_file():
+                try:
+                    script = load_script(script_path)
+                except NarrationScriptError as error:
+                    raise _invalid_script(
+                        f"The saved narration script could not be read: {error}",
+                        {"source": SCRIPT_RELATIVE_PATH},
+                        start_path=session.path,
+                    ) from error
+                approval_state = _scrub_nested_paths(
+                    check_approval(session.path, project, script), session.path
+                )
+                blockers = self._blockers(script, project, session.path)
+                # Resolve the synthesis configuration in effect now.
+                if approval_path(session.path).is_file():
+                    try:
+                        approval = load_approval(approval_path(session.path))
+                    except NarrationScriptError:
+                        approval = None
+                try:
+                    tts = resolve_synthesis_tts(project, approval, project_dir)
+                except NarrationScriptError as error:
+                    tts_error = _scrub_paths(str(error), session.path)
+
+            engine_available = True
+            engine_diagnostic: str | None = None
+            if tts is not None:
+                engine_available, engine_diagnostic = self._engine_available(tts.engine)
+            elif tts_error:
+                engine_available = False
+                engine_diagnostic = tts_error
+
+            can_synthesize = bool(
+                script is not None
+                and approval_state["state"] == "approved"
+                and not blockers
+                and tts_error is None
+                and (
+                    tts is not None
+                    or all(
+                        s.disposition == DISPOSITION_OMITTED or s.uploaded_audio
+                        for s in script.segments
+                    )
+                )
+                and engine_available
+            )
+
+            # Load the audio manifest if present (absent => no audio yet).
+            manifest = None
+            manifest_error: str | None = None
+            manifest_file = audio_manifest_path(session.path)
+            if manifest_file.is_file():
+                try:
+                    manifest = load_audio_manifest(manifest_file)
+                except Exception as error:  # NarrationError on corrupt manifest
+                    manifest_error = _scrub_paths(str(error), session.path)
+
+            segments: list[dict[str, Any]] = []
+            if script is not None:
+                for segment in sorted(script.segments, key=lambda s: s.step):
+                    disposition = segment.disposition
+                    entry = manifest.segments.get(segment.id) if manifest else None
+                    base: dict[str, Any] = {
+                        "id": segment.id,
+                        "step": segment.step,
+                        "disposition": disposition,
+                        "omissionReason": segment.omission_reason,
+                        "uploadedAudio": segment.uploaded_audio,
+                        "available": False,
+                        "freshness": "missing",
+                        "source": None,
+                        "audio": None,
+                        "durationSeconds": None,
+                        "codec": None,
+                        "sampleRate": None,
+                        "channels": None,
+                        "engine": None,
+                        "voice": None,
+                        "settingsSha256": None,
+                        "error": None,
+                    }
+                    if disposition == DISPOSITION_OMITTED:
+                        base["freshness"] = "omitted"
+                        base["source"] = "omitted"
+                        segments.append(base)
+                        continue
+                    if entry is not None:
+                        base.update(
+                            {
+                                "available": True,
+                                "source": entry.source,
+                                "audio": entry.audio,
+                                "durationSeconds": entry.duration_s,
+                                "codec": entry.codec,
+                                "sampleRate": entry.sample_rate,
+                                "channels": entry.channels,
+                                "engine": entry.engine,
+                                "voice": entry.voice,
+                                "settingsSha256": entry.settings_sha256,
+                            }
+                        )
+                    if entry is None:
+                        base["freshness"] = "missing"
+                        if segment.uploaded_audio:
+                            uploaded_path = project_dir / segment.uploaded_audio
+                            if uploaded_path.is_file():
+                                base["freshness"] = "stale"
+                                base["source"] = "uploaded"
+                                base["audio"] = segment.uploaded_audio
+                                base["available"] = True
+                                base["error"] = (
+                                    "Uploaded audio has not been materialized by a synthesis run yet."
+                                )
+                        segments.append(base)
+                        continue
+                    # Entry exists: freshness via the engine synthesis key.
+                    audio_path = project_dir / entry.audio
+                    if not audio_path.is_file():
+                        base["freshness"] = "stale"
+                        base["error"] = "Audio file is missing; regenerate it."
+                        segments.append(base)
+                        continue
+                    actual_sha = self._file_sha256(audio_path)
+                    if actual_sha is None or actual_sha != entry.audio_sha256:
+                        base["freshness"] = "stale"
+                        base["error"] = "Audio file does not match the manifest; regenerate it."
+                        segments.append(base)
+                        continue
+                    if entry.source == "uploaded":
+                        base["freshness"] = "current"
+                    elif tts is None:
+                        base["freshness"] = "stale"
+                        base["error"] = "No synthesis configuration is recorded; configure an engine and regenerate."
+                    else:
+                        _, expected_key = synthesis_key_for(segment.text, tts)
+                        if (
+                            entry.synthesis_key == expected_key
+                            and entry.text_sha256 is not None
+                            and entry.settings_sha256 == tts.settings_sha256
+                        ):
+                            base["freshness"] = "current"
+                        else:
+                            base["freshness"] = "stale"
+                            base["error"] = (
+                                "Audio was generated with different narration text or "
+                                "synthesis settings; regenerate it."
+                            )
+                    segments.append(base)
+
+            ready_reasons: list[str] = []
+            if script is None:
+                ready_reasons.append("No narration script exists. Draft and save a script first.")
+            if approval_state["state"] != "approved":
+                ready_reasons.append("Narration is not approved. Approve the saved script first.")
+            if blockers:
+                ready_reasons.append(f"{len(blockers)} review blocker(s) must be resolved first.")
+            if tts_error:
+                ready_reasons.append("Synthesis configuration is invalid.")
+            elif tts is None and can_synthesize is not True:
+                generated = script is not None and any(
+                    s.disposition != DISPOSITION_OMITTED and not s.uploaded_audio
+                    for s in script.segments
+                )
+                if generated:
+                    ready_reasons.append("No synthesis engine is configured yet.")
+            if not engine_available and engine_diagnostic:
+                ready_reasons.append(engine_diagnostic)
+            if manifest_error:
+                ready_reasons.append(manifest_error)
+
+            return _scrub_nested_paths(
+                {
+                    "scriptAvailable": script is not None,
+                    "approval": approval_state,
+                    "blockers": blockers,
+                    "tts": tts.model_dump(mode="json") if tts else None,
+                    "settingsSha256": tts.settings_sha256 if tts else None,
+                    "engineAvailable": engine_available,
+                    "engineDiagnostic": engine_diagnostic,
+                    "canSynthesize": can_synthesize,
+                    "readyReasons": ready_reasons,
+                    "manifestError": manifest_error,
+                    "segments": segments,
+                },
+                session.path,
+            )
+
+    def _active_synthesis_job(self):
+        for job in self._jobs.list():
+            if job.kind == SYNTHESIS_JOB_KIND and job.state not in TERMINAL_STATES:
+                return job
+        return None
+
+    def _latest_synthesis_job(self, project_path: Path):
+        active = self._active_synthesis_job()
+        if active is not None and self._synthesis_projects.get(active.id) == project_path:
+            return active
+        for job in reversed(self._jobs.list()):
+            if (
+                job.kind == SYNTHESIS_JOB_KIND
+                and self._synthesis_projects.get(job.id) == project_path
+            ):
+                return job
+        return None
+
+    def synthesis_status(self) -> dict[str, Any]:
+        """Return job state plus the authoritative audio read model.
+
+        While a synthesis job is active, the last authoritative audio snapshot
+        taken before it started is returned instead of re-reading the project
+        document.  This keeps status polling responsive and avoids reading
+        ``workflow.yaml`` concurrently with the worker's atomic commit (on
+        Windows an open read handle can make ``os.replace`` fail).  Once the
+        job reaches a terminal state the read model is recomputed from disk.
+        """
+        with self._lock:
+            session = self._projects.require_current()
+            job = self._latest_synthesis_job(session.path)
+            result = (
+                self._synthesis_results.get(job.id) if job is not None else None
+            )
+            if job is not None and job.state not in TERMINAL_STATES:
+                audio = self._synthesis_audio.get(session.path)
+                if audio is None:
+                    audio = self.audio_state()
+            else:
+                audio = self.audio_state()
+            return {
+                "job": job.to_dict() if job is not None else None,
+                "result": result,
+                "audio": audio,
+            }
+
+    def start_synthesis(self) -> dict[str, Any]:
+        """Start GUI-triggered synthesis as a tracked, non-cancellable job.
+
+        Preflight mirrors the engine gates (approved, no blockers, synthesis
+        configuration resolved, engine available) and raises before any job
+        is created.  Execution delegates entirely to ``synthesize_project()``;
+        its atomic commit means a job never reports complete when required
+        segments failed, and previous audio is preserved on failure.
+        """
+        with self._lock:
+            session = self._projects.require_current()
+            audio = self.audio_state()
+            if audio["approval"]["state"] != "approved":
+                reasons = "; ".join(audio["approval"].get("reasons", [])) or audio["approval"]["state"]
+                raise ConflictError(
+                    f"Narration approval is {audio['approval']['state']}: {reasons} "
+                    "Approve the saved script before synthesis.",
+                    code="narration_not_approved",
+                )
+            if audio["blockers"]:
+                raise ValidationError(
+                    "Cannot synthesize: " + "; ".join(audio["blockers"]),
+                    code="narration_synthesis_blocked",
+                    details={"blockers": audio["blockers"]},
+                )
+            if not audio["canSynthesize"]:
+                detail = (audio.get("engineDiagnostic") or "Synthesis is not ready yet.")
+                if audio.get("tts") is None and audio.get("segments") and any(
+                    s["disposition"] != "omitted" and not s.get("uploadedAudio")
+                    for s in audio["segments"]
+                ):
+                    detail = (
+                        "No synthesis engine is configured. Choose an engine and "
+                        "voice in Narration configuration, then synthesize."
+                    )
+                raise ValidationError(
+                    detail,
+                    code="narration_synthesis_not_ready",
+                    details={"readyReasons": audio.get("readyReasons", [])},
+                )
+            if self._active_synthesis_job() is not None:
+                raise ConflictError(
+                    "A narration synthesis is already in progress.",
+                    code="narration_synthesis_already_running",
+                )
+            job = self._jobs.create(
+                SYNTHESIS_JOB_KIND, "Narration synthesis", cancellable=False
+            )
+            self._synthesis_projects[job.id] = session.path
+            self._synthesis_audio[session.path] = audio
+            thread = threading.Thread(
+                target=self._execute_synthesis,
+                args=(job.id, session.path),
+                daemon=True,
+                name="vouchreel-narration-synthesis",
+            )
+            thread.start()
+            return {"job": job.to_dict()}
+
+    def _execute_synthesis(self, job_id: str, project_path: Path) -> None:
+        self._jobs.start(job_id)
+        try:
+            result = self._synthesis_runner(project_path)
+        except NarrationError as error:
+            message = _scrub_paths(str(error), project_path)
+            print(
+                f"[vouchreel] narration synthesis failed: {type(error).__name__}",
+                flush=True,
+            )
+            self._jobs.fail(
+                job_id,
+                error={"code": "narration_synthesis_failed", "message": message},
+                message=message,
+            )
+            return
+        except Exception as error:  # defensive boundary: never leak internals
+            print(f"[vouchreel] narration synthesis failed: {type(error).__name__}", flush=True)
+            message = "Narration synthesis failed. Check the configured engine and try again."
+            self._jobs.fail(
+                job_id,
+                error={"code": "narration_synthesis_failed", "message": message},
+                message=message,
+            )
+            return
+        payload = result.to_dict() if hasattr(result, "to_dict") else {}
+        with self._lock:
+            self._synthesis_results[job_id] = payload
+        counts = payload.get("counts", {}) if isinstance(payload, dict) else {}
+        self._jobs.succeed(
+            job_id,
+            "Synthesis complete: "
+            f"generated={counts.get('generated', 0)}, "
+            f"uploaded={counts.get('uploaded', 0)}, "
+            f"reused-cache={counts.get('reused_cache', 0)}, "
+            f"omitted={counts.get('omitted', 0)}.",
+        )

@@ -36,11 +36,16 @@ class Application:
         render_runner=None,
         render_preflight_runner=None,
         render_folder_opener=None,
+        narration_synthesis_runner=None,
     ) -> None:
         self.token = secrets.token_urlsafe(32)
         self.jobs = JobManager()
         self.projects = ProjectService(recent_path=recent_path)
-        self.narration = NarrationService(self.projects)
+        self.narration = NarrationService(
+            self.projects,
+            jobs=self.jobs,
+            synthesis_runner=narration_synthesis_runner,
+        )
         self.verification = VerificationService(
             self.projects, self.jobs, runner=verification_runner
         )

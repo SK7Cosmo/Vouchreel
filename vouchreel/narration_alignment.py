@@ -42,6 +42,7 @@ from .narration import (
     load_audio_manifest,
 )
 from .narration_script import (
+    DISPOSITION_OMITTED,
     NARRATION_DIRECTORY,
     NarrationScriptError,
     approval_blockers,
@@ -65,6 +66,7 @@ STATUS_MISSING_AUDIO = "missing_audio"
 STATUS_UNAPPROVED = "unapproved"
 STATUS_STALE_AUDIO = "stale_audio"
 STATUS_PROBE_FAILED = "probe_failed"
+STATUS_OMITTED = "omitted"
 
 
 class NarrationAlignmentError(NarrationError):
@@ -362,6 +364,16 @@ def build_managed_plan(
         project_path, project, script
     )
     manifest, manifest_errors = _load_manifest_context(project_path)
+    all_omitted = bool(script.segments) and all(
+        getattr(segment, "disposition", None) == DISPOSITION_OMITTED
+        for segment in script.segments
+    )
+    if all_omitted and manifest is None and not audio_manifest_path(
+        project_path
+    ).is_file():
+        # A legitimately all-omitted script expects no narration audio at all;
+        # a missing manifest is not an audio blocker for rendering.
+        manifest_errors = []
     timeline = build_timeline(project, scenes, body_duration=body_duration)
     total_s = timeline["total_s"]
 
@@ -394,6 +406,32 @@ def build_managed_plan(
         segment_warnings: list[str] = []
         issue_status: str | None = None
 
+        if getattr(segment, "disposition", None) == DISPOSITION_OMITTED:
+            # Omitted segments carry no narration audio and impose no timing
+            # or manifest requirements.  Keep an explicit record in the plan
+            # so downstream consumers never mistake omission for missing audio.
+            segments.append(
+                {
+                    "id": segment.id,
+                    "step": segment.step,
+                    "audio": "",
+                    "duration_s": 0.0,
+                    "offset_s": _round(offset),
+                    "start_s": timeline["body_start_s"],
+                    "end_s": timeline["body_start_s"],
+                    "scene_start_s": timeline["body_start_s"],
+                    "scene_end_s": timeline["body_start_s"],
+                    "available_s": 0.0,
+                    "slack_s": 0.0,
+                    "overflow_s": 0.0,
+                    "overflow_policy": segment.overflow,
+                    "overflow_allowed": False,
+                    "status": STATUS_OMITTED,
+                    "errors": [],
+                    "warnings": [],
+                }
+            )
+            continue
         if approval_problem:
             issue_status = STATUS_UNAPPROVED
             segment_errors.append(
@@ -579,9 +617,21 @@ def preflight_managed_narration(
     )
     errors.extend(approval_errors)
     manifest, manifest_errors = _load_manifest_context(project_path)
+    all_omitted = bool(script.segments) and all(
+        getattr(segment, "disposition", None) == DISPOSITION_OMITTED
+        for segment in script.segments
+    )
+    if all_omitted and manifest is None and not audio_manifest_path(
+        project_path
+    ).is_file():
+        # No narration audio is required for an all-omitted script.
+        manifest_errors = []
     errors.extend(manifest_errors)
     if manifest is not None:
         for segment in sorted(script.segments, key=lambda item: item.step):
+            # Intentionally omitted segments expect no audio and no manifest entry.
+            if getattr(segment, "disposition", None) == "omitted":
+                continue
             entry = manifest.segments.get(segment.id)
             if entry is None:
                 errors.append(
